@@ -2039,10 +2039,13 @@ static int partner_here(const AimpNet *net, uint32_t level, int64_t now)
            now - net->remote_at < 3 * g_freq;
 }
 
-/* Clona el pedido de autoridad de un NPC cargado (ver AIMP_GHOST_OWN, arriba). 1 si se pidió el clon. */
-static int own_clone(const Chars *c, int64_t now)
+/* Clona el pedido de autoridad de un NPC cargado (ver AIMP_GHOST_OWN, arriba). 1 si se pidió el clon. Con dry = 1 no
+ * clona: 0 sin candidato, 1 hay candidato, 2 hay una candidata mujer. */
+static int own_clone(const Chars *c, int64_t now, int dry)
 {
     if (!g_this || !g_sc_this) {
+        if (dry)
+            return 0;
         log_printf("GHOST: avatar propio: no se vio el spawn de autoridad o SpawnCharacter; se usa un NPC del nivel");
         return 0;
     }
@@ -2066,7 +2069,7 @@ static int own_clone(const Chars *c, int64_t now)
                 kl++;
         }
     }
-    if (cnt + 1 + (uint32_t)(g_own_reserve > 0 ? g_own_reserve : 0) > CM_BLOCK_MAX) {
+    if (!dry && cnt + 1 + (uint32_t)(g_own_reserve > 0 ? g_own_reserve : 0) > CM_BLOCK_MAX) {
         log_printf("GHOST: avatar propio: el mapa de personajes tiene %u de %u lugares ocupados [%s] y hay que dejar %d libres; se usa "
                    "un NPC del nivel",
                    cnt, CM_BLOCK_MAX, ks, g_own_reserve);
@@ -2118,6 +2121,8 @@ static int own_clone(const Chars *c, int64_t now)
             break;
         }
     }
+    if (dry)
+        return best < 0 ? 0 : best_fem ? 2 : 1;
     if (best < 0) {
         log_printf("GHOST: avatar propio: no hay ningún NPC cargado y vivo de tipo %s con su pedido de spawn a la vista; se usa un "
                    "NPC del nivel",
@@ -2167,10 +2172,14 @@ static int own_step(const Chars *c, const AimpNet *net, uint32_t level, int64_t 
             }
             return 1;
         }
-        if (now - g_last_pick < g_freq)
+        if (now - g_last_pick < g_freq || (g_fs_until && now < g_fs_until))
             return 1;
         g_last_pick = now;
-        if (own_clone(c, now)) {
+        /* sin mujeres cargadas: primero hacer aparecer una con el disparador del nivel (AIMP_GHOST_FEMALE_SPAWN) y copiarla
+         * cuando aparezca; la que aparece queda en el nivel con su guion */
+        if (g_prefer_female && own_clone(c, now, 1) != 2 && fs_try(now))
+            return 1;
+        if (own_clone(c, now, 0)) {
             g_own_state = OWN_WAIT;
             return 1;
         }
