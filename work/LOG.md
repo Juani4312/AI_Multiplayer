@@ -294,3 +294,6 @@
 - 14:15 (2026-11-30) session.c sin falsas alarmas (niveles distintos = cargando, 10 s de gracia, cambio directo de entidad). dist 14b60899.
 - 14:10 (2026-11-30) Corrida 197: "usar" remoto aplicado por el avatar propio (Dave); pausa con el bit 0x1 congela sin desenfoque pero START tampoco abre el menú.
 - 14:20 (2026-11-30) Corrida 198: avatar propio en el Torrens = copia de Taylor, visible, sin comandos de scripts ni excepciones.
+- 14:25 (2026-11-30) Corridas 199–200: botín verificado con una caja intacta del Torrens; corte por caja en loot.c (FUN_007a4a70 corta en el primer sorteo vacío).
+- 14:30 (2026-11-30) Corrida 201: avatar propio = copia de la obrera que hace aparecer el disparador del nivel (safezone).
+- 14:35 (2026-11-30) Corrida 202: cartel al apretar START/ESC con el compañero en pausa.

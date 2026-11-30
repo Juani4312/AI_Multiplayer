@@ -81,7 +81,7 @@ Las herramientas sirven para orientarse y ponerle nombre a lo que ve el mod; los
 - Los ítems sueltos quedan en el mundo de cada máquina: con el inventario compartido, lo que uno levanta lo reciben los dos, pero el otro todavía ve el ítem. Las cajas con botín, en cambio, las sortea el primero que las abre y para el otro quedan cerradas (la tapa no se ve abierta).
 - Los lockers y la terminal de guardado no se replican a propósito: son acciones de cada jugador.
 - Crear personajes nuevos por el camino de `SpawnCharacter` hace caer el juego; por el de autoridad funciona: la jugadora clonada es invisible (no hay modelo), pero la copia de un civil se ve y es el avatar propio (hallazgo 12 y `work/NOTES.md`, 2026-11-30).
-- Mientras el compañero está en pausa no se puede abrir el menú de pausa propio.
+- Mientras el compañero está en pausa no se puede abrir el menú de pausa propio (el juego no atiende START/ESC en pausa; el mod lo avisa).
 
 Detalle y lo que haría falta para resolverlas: `work/CONTINGENCIAS.md`.
 
