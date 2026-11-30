@@ -299,3 +299,4 @@
 - 14:35 (2026-11-30) Corrida 202: cartel al apretar START/ESC con el compañero en pausa.
 - 14:45 (2026-11-30) Corrida 203: el FIRE del checkpoint de arranque no guardó; defensa: reusar un clon del mod que ya esté en el nivel (test_own).
 - 14:55 (2026-11-30) Censo de "usar" en los volcados; Power_Generator_Control y Electric_Junction a los tipos compartidos (complete). Corrida 205: generador del hospital por el peer → cadena del guion. dist 9e683d91.
+- 15:00 (2026-11-30) Cierre de la sesión local: mode.sh play (partida del usuario restaurada, mod desinstalado, MildlyInsaneAI y NoHUD reactivados).
