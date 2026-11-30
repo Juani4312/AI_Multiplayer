@@ -3,7 +3,7 @@
 > Punto de entrada para cada sesión nueva de Claude Code. Leelo junto con `prompt.md` (instrucciones), `work/NOTES.md` (bitácora con evidencia) y `work/LOG.md` (log cronológico corto).
 > Mantenelo corto: estado actual, decisiones vigentes y siguiente paso. El detalle va en NOTES.md y findings/.
 
-_Última actualización: 2026-11-23 18:10 (corridas 170–182, locales con el peer). Menú Coop con opciones avanzadas, humanos y androides, caer y revivir Normal y botín. Papito en modo juego (`mode.sh play`). La run sin morir está en `saves/run-sin-morir-2026-11-20.tar.gz`. Resumen de las sesiones: `work/HISTORIAL.md`._
+_Última actualización: 2026-11-23 18:10 (corridas 170–182, locales con el peer). Menú Coop con opciones avanzadas, humanos y androides, caer y revivir Normal y botín. Papito en modo prueba como host para jugar con el amigo (2026-11-29: `mode.sh test safezone` con `mod/dist/aimp-host.cfg`, winmm `36e5539f`; al terminar, `mode.sh play`). La run sin morir está en `saves/run-sin-morir-2026-11-20.tar.gz`. Resumen de las sesiones: `work/HISTORIAL.md`._
 
 Hecho el 2026-11-20 (detalle en NOTES.md, "Variante `xinput1_3.dll`"):
 - la prueba con el amigo no llegó a hacerse: su Windows 11 25H2 carga la `winmm` del sistema y el mod no arranca (papito estuvo 72 min de host sin datos);
