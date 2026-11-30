@@ -355,6 +355,21 @@ int main(void)
     CHECK(own && getf(own, CHR_POS) == 70.0f, "donde está el compañero (%.1f)", own ? (double)getf(own, CHR_POS) : 0.0);
     CHECK(g_clones == 1, "el mismo clon");
 
+    printf("[recarga con un clon del mod ya en el nivel (como si el save lo trajera): se reusa]\n");
+    put32(g_cm, CM_NPLAYERS, 0);
+    put32(g_cm, CM_NNPCS, 0);
+    frames(1, 8);
+    make_req(r, 7, 6, "\x1c\x34\x60\xb3\x1f\x4a\xd5\xb3", "INNOCENT", 33.0f);
+    game_spawn(img, r, "FEMALENPC", 100);
+    make_req(r, 9, 6, "\x1c\x34\x60\xb3\x41\x49\x4d\x50", "INNOCENT", 40.0f); /* clave del nivel: el stub crea clones con >= 0x40 */
+    uint8_t *saved = game_spawn(img, r, "FEMALENPC", 100);
+    make_req(r, 8, 0, "\x12\x84\x68\x3f\x09\x09\x09\x09", "THE_PLAYER", 4.5f);
+    game_spawn(img, r, NULL, 100);
+    uint32_t clones0 = g_clones;
+    frames(90, 8);
+    CHECK(g_clones == clones0, "no se clonó otro (%u)", g_clones - clones0);
+    CHECK(ghost_avatar() == (uint32_t)(uintptr_t)saved, "el avatar es el clon que ya estaba");
+
     printf("[nivel nuevo sin lugar en el mapa: un NPC del nivel]\n");
     put32(g_cm, CM_NPLAYERS, 0);
     put32(g_cm, CM_NNPCS, 0);
@@ -387,6 +402,7 @@ int main(void)
     expect(log, "GHOST: avatar propio 0x", 1);
     expect(log, "queda oculto y quieto", 1);
     expect(log, "volvió el compañero", 1);
+    expect(log, "GHOST: avatar propio: se reusa un clon del mod que ya estaba en el nivel: NPCs[1]", 1);
     expect(log, "GHOST: avatar propio: el mapa de personajes tiene 30 de 36 lugares ocupados", 1);
     expect(log, "GHOST: NPC elegido para mover: NPCs[0]", 1);
     printf("%s (%d fallas)\n", g_fail ? "TEST_OWN CON FALLAS" : "TEST_OWN OK", g_fail);

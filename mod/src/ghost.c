@@ -2175,6 +2175,25 @@ static int own_step(const Chars *c, const AimpNet *net, uint32_t level, int64_t 
         if (now - g_last_pick < g_freq || (g_fs_until && now < g_fs_until))
             return 1;
         g_last_pick = now;
+        /* ¿ya hay un clon del mod en el nivel (id con "AIMP" en el segundo dword: de un save, si el juego lo guardara, o de
+         * una elección anterior)? Se lo reusa en vez de crear otro, así no se acumulan. */
+        for (uint32_t i = 0; i < c->nnpc; i++) {
+            uint32_t id2 = 0;
+            char sk[24];
+            uint16_t hp = 0;
+            if (c->npc[i] && !was_released(c->npc[i]) && mem_u32(c->npc[i] + CHR_ID + 4, &id2) && (id2 & 0xFFFFFF00u) == 0x504D4900u &&
+                chr_skeleton(c->npc[i], sk, sizeof sk) && mem_read(c->npc[i] + CHR_HEALTH, &hp, 2) && hp) {
+                describe("avatar propio: se reusa un clon del mod que ya estaba en el nivel", c->npc[i], "NPCs", i);
+                g_own_chr = c->npc[i];
+                g_own_state = OWN_ACTIVE;
+                g_own_away = 0;
+                if (!g_chosen_once)
+                    g_t0 = now;
+                g_chosen_once = 1;
+                start_moving(g_own_chr, now);
+                return 1;
+            }
+        }
         /* sin mujeres cargadas: primero hacer aparecer una con el disparador del nivel (AIMP_GHOST_FEMALE_SPAWN) y copiarla
          * cuando aparezca; la que aparece queda en el nivel con su guion */
         if (g_prefer_female && own_clone(c, now, 1) != 2 && fs_try(now))
