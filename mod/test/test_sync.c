@@ -14,6 +14,7 @@
 #include "loot.h"
 #include "death.h"
 #include "pause.h"
+#include "session.h"
 
 HMODULE g_aimp_self;
 uintptr_t g_aimp_exe;
@@ -450,6 +451,53 @@ int main(void)
         pause_remote_event(&pe);
 #undef PAUSE_SENT
     }
+    printf("[huella de la partida: sin falsas alarmas al cargar]\n");
+    {
+        AimpNet sn;
+        memset(&sn, 0, sizeof sn);
+        sn.mode = 1;
+        sn.have_peer = 1;
+        sn.have_remote = 1;
+        LARGE_INTEGER t;
+        QueryPerformanceCounter(&t);
+        int64_t fq = f.QuadPart, tn = t.QuadPart;
+        session_install(&sn);
+        uint8_t *p1 = obj(0x200), *p2 = obj(0x200), *p3 = obj(0x200);
+        float a[3] = { 1.0f, 2.0f, 3.0f }, b[3] = { 30.0f, 7.0f, 10.0f }, c3[3] = { 5.0f, 2.0f, 3.0f };
+        memcpy(p1 + CHR_POS, a, 12);
+        memcpy(p2 + CHR_POS, b, 12);
+        memcpy(p3 + CHR_POS, c3, 12);
+        session_frame(tn, fq, (uint32_t)(uintptr_t)p1, 8);
+        AimpEvt se;
+        memset(&se, 0, sizeof se);
+        se.kind = AIMP_EVT_SESSION;
+        se.size = sizeof(SessionEvt);
+        SessionEvt sv = { 4, { 9.0f, 9.0f, 9.0f }, 0.0f };
+        memcpy(se.data, &sv, sizeof sv);
+        session_remote_event(&se); /* el otro todavía en el nivel anterior */
+        session_frame(tn += fq / 60, fq, (uint32_t)(uintptr_t)p1, 8);
+        CHECK(session_match() == -1, "en niveles distintos se espera (%d)", session_match());
+        sv.level = 8;
+        memcpy(sv.pos, a, 12);
+        memcpy(se.data, &sv, sizeof sv);
+        session_remote_event(&se);
+        session_frame(tn += fq / 60, fq, (uint32_t)(uintptr_t)p1, 8);
+        CHECK(session_match() == 1, "misma aparición en el mismo nivel: misma partida");
+        session_frame(tn += fq / 60, fq, (uint32_t)(uintptr_t)p2, 8); /* el traje del Torrens: otra entidad, sin carga */
+        session_frame(tn += fq / 60, fq, (uint32_t)(uintptr_t)p2, 8);
+        CHECK(session_match() == 1, "cambio directo de la entidad en el mismo nivel: la huella no cambia");
+        session_frame(tn += fq / 60, fq, 0, 8); /* recarga: pasa por 0 */
+        session_frame(tn += fq / 60, fq, (uint32_t)(uintptr_t)p3, 8);
+        session_frame(tn += fq, fq, (uint32_t)(uintptr_t)p3, 8);
+        CHECK(session_match() != 0, "recién cargado y distinto: todavía no es alarma (%d)", session_match());
+        session_frame(tn += 11 * fq, fq, (uint32_t)(uintptr_t)p3, 8);
+        CHECK(session_match() == 0, "distinto por más de 10 s: PARTIDAS DISTINTAS");
+        memcpy(sv.pos, c3, 12);
+        memcpy(se.data, &sv, sizeof sv);
+        session_remote_event(&se);
+        session_frame(tn += fq / 60, fq, (uint32_t)(uintptr_t)p3, 8);
+        CHECK(session_match() == 1, "llega la huella nueva del otro: misma partida");
+    }
 
     log_close();
 
@@ -458,6 +506,9 @@ int main(void)
         printf("FALLA: no se pudo leer el log\n");
         return 1;
     }
+    expect(log, "SESSION: el otro está en el nivel 4 y acá en el 8 (uno está cargando)", 1);
+    expect(log, "SESSION: cambió la entidad de la jugadora en el mismo nivel", 1);
+    expect(log, "desde hace 10 s. Carguen el mismo save", 1);
     expect(log, "hook usar (FUN_00795d00): instalado", 1);
     expect(log, "hook handler A del uso (FUN_00418a10): instalado", 1);
     expect(log, "hook handler de sesión del uso (FUN_00418980): instalado", 1);
