@@ -10,7 +10,9 @@
  *   AIMP_TRACE_PINS_N = apariciones detalladas por (entidad, pin) (2); AIMP_TRACE_PINS_MAX = tope (20000).
  * - AIMP_PINS_FILE=ruta: comandos FIRE / INDEX (ver pins.c).
  * - AIMP_SYNC_PINS=1 (con red): el host manda los disparos de las reglas AIMP_SYNC_PINS_LIST
- *   (tipo:pin, por defecto los de zona); el cliente bloquea los suyos y aplica los del host. */
+ *   (tipo:pin, por defecto los de zona); el cliente bloquea los suyos y aplica los del host.
+ *   AIMP_SYNC_PINS_ZONES=1 (por defecto): las zonas del jugador (PlayerTriggerBox) se disparan cuando están adentro
+ *   todos los jugadores vivos (ver pins.c). 0 = solo cuenta el host, como antes. */
 int pins_install(AimpNet *net);
 int pins_enabled(void);
 int pins_sync_enabled(void);
@@ -23,6 +25,8 @@ void pins_report_totals(const char *why);
 void pins_frame(int64_t now, uint32_t level);
 /* Evento AIMP_EVT_PIN recibido (lo despacha sync_frame). */
 void pins_remote_event(const AimpEvt *e);
+/* Evento AIMP_EVT_ZONE recibido (host; lo despacha sync_frame): el cliente entró o salió de una zona del jugador. */
+void pins_zone_event(const AimpEvt *e);
 /* Reinyección: vuelve a disparar `pin` sobre la entidad con ese pid (o id). mflags != 0 cambia la
  * clase del mensaje (bits 0x0F000000, p. ej. entró/salió). 1 si disparó. */
 int pins_fire(uint32_t id, uint32_t pin, uint32_t mflags);

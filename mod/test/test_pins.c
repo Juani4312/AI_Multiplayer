@@ -16,6 +16,7 @@ uintptr_t g_aimp_exe;
 DWORD g_aimp_main_tid;
 
 static int g_fail;
+static int g_t_downed, g_t_rdowned; /* stubs de death.c (al final) */
 #define CHECK(cond, ...)                          \
     do {                                          \
         int ok_ = (cond);                         \
@@ -125,6 +126,25 @@ static void expect_n(const char *log, const char *needle, int want)
     printf("%d vez/veces \"%s\" (se esperaban %d)\n", n, needle, want);
     if (n != want)
         g_fail++;
+}
+
+/* Eventos en la cola de salida de la red (los que faltan mandar). */
+static int out_count(const AimpNet *n, uint16_t kind)
+{
+    int c = 0;
+    for (int i = 0; i < AIMP_EVT_QUEUE; i++)
+        c += n->out_left[i] && n->out[i].kind == kind;
+    return c;
+}
+static int out_has(const AimpNet *n, uint16_t kind, uint32_t pid, uint32_t pin)
+{
+    for (int i = 0; i < AIMP_EVT_QUEUE; i++) {
+        uint32_t d[5];
+        memcpy(d, n->out[i].data, sizeof d);
+        if (n->out_left[i] && n->out[i].kind == kind && n->out[i].size == 20 && d[0] == pid && d[1] == pin)
+            return 1;
+    }
+    return 0;
 }
 
 int main(void)
@@ -262,6 +282,7 @@ int main(void)
     CHECK(get32(h2, 4) == 2, "el handle del índice no se tocó (se usa una copia)");
 
     printf("[sincronización, cliente]\n");
+    net.have_peer = 1;
     void *ctx2 = obj(4), *msg2 = obj(4);
     uint8_t *mo2 = obj(0x28);
     putp(ctx2, 0, h2);
@@ -293,6 +314,8 @@ int main(void)
     pins_frame(now.QuadPart, 16);
     CHECK(g_calls == c0 + 1 && g_last_this == (uint32_t)(uintptr_t)ent2 && g_last_pin == on_entered,
           "el pin del host se aplica en el cliente (una llamada: el anidado se bloqueó)");
+    CHECK(out_count(&net, AIMP_EVT_ZONE) == 1 && out_has(&net, AIMP_EVT_ZONE, pid2, on_entered),
+          "cliente: el on_entered bloqueado sale al host como presencia (AIMP_EVT_ZONE)");
     pins_frame(now.QuadPart, 16);
     CHECK(g_calls == c0 + 1, "el evento de otro nivel queda pendiente");
 
@@ -300,6 +323,7 @@ int main(void)
     pins_test_role(1);
     net.mode = 1;
     net.have_peer = 1;
+    memset(net.out_left, 0, sizeof net.out_left);
     c0 = g_calls;
     g_fire(ent2, NULL, ctx2, &on_entered, msg2, 0.0, 0);
     g_fire(ent, NULL, ctx, &trig, msg, 0.0, 0);
@@ -349,7 +373,7 @@ int main(void)
         expect_n(log, "mfl 11000000 -> 12000000", 1); /* clase del mensaje del host (salió) sobre la plantilla vista */
         expect_n(log, "PINSYNC pendiente (evento 8", 1);
         expect_n(log, "PINSYNC al cliente: tipo 2f3efad3 id fa26b87f", 1);
-        expect_n(log, "1 mandados, 2 bloqueados, 1 aplicados, 0 vencidos, 1 pendientes", 1);
+        expect_n(log, "3 mandados, 2 bloqueados, 1 aplicados, 0 vencidos, 1 pendientes", 1); /* 1 pin del host y 2 presencias del cliente */
         expect_n(log, "PIN mensaje del primer", 3); /* d9d0ca29, 19d97b56 y el on_entered natural; los inyectados no */
         expect_n(log, "PIN mensaje del primer 2f3efad3.af66ad73 (mfl 11000000)", 1);
         expect_n(log, "anidamiento máx. 2", 2); /* resumen del cambio de nivel y el final */
@@ -458,9 +482,104 @@ int main(void)
         expect_n(log, "el host solo aplica los compartidos; pid", 1);
         expect_n(log, "PINSYNC al host: tipo dd5a65d6 id 73da3779", 1);
     }
+    printf("[zonas: todos los vivos]\n");
+    static const uint32_t on_exited = 0xb357f479;
+    pins_test_role(1);
+    net.mode = 1;
+    net.have_peer = 1;
+    net.have_remote = 0;
+    g_t_downed = g_t_rdowned = 0;
+    memset(net.out_left, 0, sizeof net.out_left);
+    /* El host salió de la zona estando solo (pasa natural): arranca afuera. */
+    c0 = g_calls;
+    g_fire(ent2, NULL, ctx2, &on_exited, msg2, 0.0, 0);
+    CHECK(g_calls == c0 + 1, "host sin compañero: el on_exited natural pasa");
+    pins_frame(now.QuadPart, 16);
+    CHECK(out_has(&net, AIMP_EVT_PIN, pid2, on_exited), "y se manda al cliente, como antes");
+    memset(net.out_left, 0, sizeof net.out_left);
+    LARGE_INTEGER qn;
+    QueryPerformanceCounter(&qn);
+    net.have_remote = 1;
+    net.remote.flags = AIMP_FLAG_PLAYER;
+    net.remote.level = 16;
+    net.remote_at = qn.QuadPart;
+    pins_frame(qn.QuadPart, 16);
+    c0 = g_calls;
+    g_fire(ent2, NULL, ctx2, &on_entered, msg2, 0.0, 0);
+    CHECK(g_calls == c0, "host con el compañero vivo en el nivel: su on_entered se bloquea");
+    pins_frame(qn.QuadPart, 16);
+    CHECK(g_calls == c0 && out_count(&net, AIMP_EVT_PIN) == 0, "solo el host adentro: no se dispara ni se manda nada");
+    AimpEvt zev;
+    memset(&zev, 0, sizeof zev);
+    zev.kind = AIMP_EVT_ZONE;
+    zev.level = 16;
+    zev.size = 20;
+    uint32_t zin[5] = { pid2, on_entered, 0x2f3efad3, 0xfa26b87f, 0x11000000 };
+    memcpy(zev.data, zin, sizeof zin);
+    zev.seq = 40;
+    pins_zone_event(&zev);
+    pins_frame(qn.QuadPart, 16);
+    CHECK(g_calls == c0 + 1 && g_last_this == (uint32_t)(uintptr_t)ent2 && g_last_pin == on_entered,
+          "entra el cliente: están los dos y el host dispara on_entered en su máquina");
+    CHECK(out_has(&net, AIMP_EVT_PIN, pid2, on_entered), "y se lo manda al cliente");
+    memset(net.out_left, 0, sizeof net.out_left);
+    uint32_t zout[5] = { pid2, on_exited, 0x2f3efad3, 0xfa26b87f, 0x12000000 };
+    memcpy(zev.data, zout, sizeof zout);
+    zev.seq = 41;
+    pins_zone_event(&zev);
+    pins_frame(qn.QuadPart, 16);
+    CHECK(g_calls == c0 + 2 && g_last_pin == on_exited && out_has(&net, AIMP_EVT_PIN, pid2, on_exited),
+          "sale el cliente: on_exited en las dos máquinas");
+    memset(net.out_left, 0, sizeof net.out_left);
+    zev.level = 17;
+    memcpy(zev.data, zin, sizeof zin);
+    zev.seq = 42;
+    pins_zone_event(&zev);
+    pins_frame(qn.QuadPart, 16);
+    CHECK(g_calls == c0 + 2 && out_count(&net, AIMP_EVT_PIN) == 0, "la presencia del cliente en otro nivel se ignora");
+    g_t_rdowned = 1;
+    pins_frame(qn.QuadPart, 16);
+    CHECK(g_calls == c0 + 3 && g_last_pin == on_entered && out_has(&net, AIMP_EVT_PIN, pid2, on_entered),
+          "el compañero cae: el host, que sigue adentro, avanza solo");
+    memset(net.out_left, 0, sizeof net.out_left);
+    g_fire(ent2, NULL, ctx2, &on_exited, msg2, 0.0, 0);
+    CHECK(g_calls == c0 + 4 && g_last_pin == on_exited, "con el compañero caído, el on_exited natural del host pasa");
+    pins_frame(qn.QuadPart, 16);
+    CHECK(out_has(&net, AIMP_EVT_PIN, pid2, on_exited), "y se manda");
+    memset(net.out_left, 0, sizeof net.out_left);
+    g_t_rdowned = 0;
+    g_t_downed = 1;
+    pins_frame(qn.QuadPart, 16);
+    memcpy(zev.data, zin, sizeof zin);
+    zev.level = 16;
+    zev.seq = 43;
+    pins_zone_event(&zev);
+    pins_frame(qn.QuadPart, 16);
+    CHECK(g_calls == c0 + 5 && g_last_pin == on_entered && out_has(&net, AIMP_EVT_PIN, pid2, on_entered),
+          "el host está caído: el cliente solo hace avanzar la zona");
+    g_t_downed = 0;
+    pins_report_totals("zonas");
+    log = read_log();
+    if (log) {
+        expect_n(log, "AIMP_SYNC_PINS_ZONES=1: las zonas del jugador", 1);
+        expect_n(log, "ZONA al host: entré a pid", 2); /* el bloqueado y el que se dispara en cadena (natural: presencia real) */
+        expect_n(log, "espera a todos (el host entró; host adentro, cliente afuera)", 1);
+        expect_n(log, ": ENTRARON en las dos máquinas (el cliente entró; host adentro, cliente adentro)", 1);
+        expect_n(log, ": ENTRARON en las dos máquinas (el cliente entró; host afuera, cliente adentro)", 1);
+        expect_n(log, ": SALIERON en las dos máquinas (el cliente salió; host adentro, cliente afuera)", 1);
+        expect_n(log, "ZONA: cuentan host sí, compañero no (caído): se recalculan las zonas", 1);
+        expect_n(log, ": ENTRARON en las dos máquinas (cambió quién cuenta; host adentro, cliente afuera)", 1);
+        expect_n(log, "ZONA: cuentan host no (caído), compañero sí: se recalculan las zonas", 1);
+        expect_n(log, "del cliente en otro nivel (17, acá 16): se ignora", 1);
+        expect_n(log, "PINSYNC bloqueado (zona: espera a todos los vivos): tipo 2f3efad3", 1);
+        expect_n(log, "ZONA totales (zonas): 1 zonas, 4 disparadas para los dos, 1 esperas, 3 avisos del cliente, 3 naturales sin compañero", 1);
+        free(log);
+    }
     printf(g_fail ? "test_pins: %d FALLAS\n" : "test_pins: todo OK\n", g_fail);
     return g_fail ? 1 : 0;
 }
 
-/* stub: pins.c avisa los checkpoints a death.c (muerte en coop), que no se enlaza en este test */
+/* stubs: death.c (muerte en coop) no se enlaza en este test */
 void death_note_checkpoint(void) {}
+int death_is_downed(void) { return g_t_downed; }
+int death_remote_is_downed(void) { return g_t_rdowned; }

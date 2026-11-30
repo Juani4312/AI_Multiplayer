@@ -7,7 +7,7 @@ DLL proxy `winmm.dll` para `AI.exe` (Alien: Isolation, build de Windows). Funcio
 - **fase 4** (experimental, `AIMP_GHOST=3`): un NPC civil del nivel hace de avatar del otro jugador (hallazgo 12);
 - **fase 5** (experimental, `AIMP_SYNC_USE=1`): los "usar" (botones, cajas, ítems) se replican a la otra máquina, donde los hace el avatar (hallazgo 13);
 - **fase 4b** (experimental, `AIMP_GHOST_WALK=1`): el avatar camina y corre con su animación hacia el otro jugador en vez de teletransportarse. Verificado en una máquina (corridas 27–31); falta con dos (hallazgo 19);
-- **fase 6** (experimental, `AIMP_SYNC_PINS=1`, sin probar con dos máquinas): los disparadores de zona de los scripts los decide el host. El cliente bloquea los suyos y ejecuta los del host (hallazgos 15 y 16).
+- **fase 6** (experimental, `AIMP_SYNC_PINS=1`): los disparadores de zona de los scripts los decide el host. El cliente bloquea los suyos y ejecuta los del host (hallazgos 15 y 16). Las zonas del jugador esperan a todos los vivos (`AIMP_SYNC_PINS_ZONES`).
 - **arrojables** (experimental, `AIMP_SYNC_THROW=1`; la inyección se verificó en una máquina, falta con dos): lo que tira o coloca el jugador (bengala, noisemaker, molotov, minas…) aparece en la otra máquina con la misma posición y velocidad (hallazgo 17).
 
 Sin opciones, el mod **solo lee**: lo único que modifica son los primeros bytes de `ModeManager::Run` (el JMP del hook), y siempre con la build verificada.
@@ -144,6 +144,7 @@ Las variables se pueden poner también en un archivo `aimp.cfg` (líneas `AIMP_X
 | `AIMP_SYNC_PINS_LIST` | zona | reglas `tipo:pin,...` en hex (`tipo:*` = todos los pines). Por defecto: `PlayerTriggerBox` `on_entered`/`on_exited` y `TriggerVolumeFilter` `on_event_entered`/`on_event_exited`/`triggered` |
 | `AIMP_SYNC_PINS_SHARED` | robot de HAB_ShoppingCentre | pines compartidos en los dos sentidos, `pid:pin,...` en hex: el disparo natural lo manda el que lo hizo (host o cliente) y el otro lo reinyecta, sin bloquear nada. Para los "usar" del arquetipo `Use` que el avatar no puede hacer (el robot barredor: `44be5383:830c2104`). Los pids salen de `work/tools/cathode-dump.sh` |
 | `AIMP_SYNC_PINS_SHARED_IDS` | puertas | lo mismo por id de entidad (`id:pin,...`, cualquier pid). Por defecto `09de34ae:052a6840` (`Door_Mechanism/IsLocked.true_now_false`: el desbloqueo de cualquier puerta; del otro lado queda desbloqueada y se abre al acercarse) y `e10e7b26:5d29c014` (`UI_Container.emptied`: caja saqueada). Al aplicar un compartido, 2 s sin mandar los propios (sin eco) |
+| `AIMP_SYNC_PINS_ZONES` | 1 | zonas del jugador (`PlayerTriggerBox`: diálogos, terminales de misión, cinemáticas): se disparan cuando están adentro **todos los jugadores vivos** (en el nivel y no caídos); con uno solo vivo, avanza solo. 0 = solo cuenta el host (lo de antes). Líneas `ZONA` |
 | `AIMP_SYNC_PINS_SHARED_MAP` | cajas | `id:pin>id2:pin2,...`: el disparo natural de (id, pin) se manda como el pin2 de la entidad hermana id2 del mismo composite. Por defecto, `AllocateGCItemsFromPool` (`c30b5218`, éxito o fracaso) → `UI_Container.emptied`: el primero que abre una caja la sortea y para el otro queda saqueada |
 | `AIMP_GHOST_FEMALE_SPAWN` | `10:232725ed:9653cab3` (HAB_ShoppingCentre) | si al elegir el avatar no hay ninguna mujer cargada (o ningún candidato), reinyecta un pin de los scripts que solo hace aparecer a una NPC civil mujer (`nivel:pid:pin,...`, de `work/scripts/female_spawns.py`) y la elige 3 s después. Una vez por nivel; `0` = apagado. Candidatos sin verificar en `ghost.c` (aeropuerto, hospital: salen de encuentros ambientales). Necesita `AIMP_SYNC_PINS=1` o `AIMP_TRACE_PINS=1` |
 | `AIMP_TRACE_THROW` | 0 | 1 = loguea cada objeto que tira o coloca el jugador (líneas `THROW`: plantilla, posición, velocidad, caller). Solo mira |
@@ -182,7 +183,7 @@ Prueba sin un segundo juego: `python3 -I work/scripts/aimp_peer.py --join 127.0.
 ## Fase 4 (experimental): avatar del otro jugador
 
 `AIMP_GHOST=3` (`src/ghost.c`, hallazgo 12; el modo recomendado):
-1. `AIMP_GHOST_DELAY_MS` (8000) después de que aparece el jugador local, elige un NPC del nivel de tipo `AIMP_GHOST_NPC_TYPE` (6 = civil "INNOCENT").
+1. `AIMP_GHOST_DELAY_MS` (8000) después de que aparece el jugador local, elige un NPC del nivel de tipo `AIMP_GHOST_NPC_TYPE` (lista en orden de preferencia, por defecto `6,3`: el civil "INNOCENT" y, si no hay, el "CIVILIAN" de tipo 3, como los tripulantes del Torrens).
 2. En cada frame lo teletransporta (`FUN_007c6330`):
    - si hay red y están en el mismo nivel, a la posición y el yaw del otro jugador;
    - si no, a 1,5 m en x del jugador local.
@@ -229,6 +230,7 @@ Con red, el objetivo es la posición del otro jugador y, quieto, mira hacia dond
 - **Host:** cada disparo natural de un pin que cumple una regla (`AIMP_SYNC_PINS_LIST`) sale como evento `AIMP_EVT_PIN` con el `pid` de la entidad (la ruta de composites, igual en las dos máquinas con los mismos datos), el pin, el tipo, el id y los flags del mensaje.
 - **Cliente:** todo disparo que cumple una regla se bloquea (no se llama al original), salvo el que inyecta el mod. Al llegar un evento del mismo nivel, busca la entidad por `pid` en un índice armado recorriendo el árbol de composites, y dispara el pin con una plantilla de mensaje. La plantilla es el mensaje de un disparo natural visto: del mismo pid y pin, del mismo tipo y pin, del mismo pin o del mismo tipo. Le aplica la clase del host (entró o salió).
 - Los eventos de otro nivel o de entidades que todavía no están quedan pendientes, en orden, hasta `AIMP_SYNC_PENDING_MS`.
+- **Zonas de todos los vivos** (`AIMP_SYNC_PINS_ZONES=1`, 2026-11-30): los `PlayerTriggerBox` (`on_entered`/`on_exited`) no los decide solo el host. Cada máquina bloquea su disparo natural y anota si su jugador está adentro (por pid). El cliente se lo avisa al host (`AIMP_EVT_ZONE`). El host dispara la zona en las dos máquinas cuando están adentro todos los que cuentan (con jugador en el mismo nivel, datos de hace menos de 3 s y no caídos). Si deja de contar alguien, se recalculan todas las zonas. `test_pins` lo prueba.
 
 `test_pins` lo prueba con un árbol falso: índice, FIRE sin disparo previo, bloqueo, aplicación, bloqueo del disparo en cadena y envío del host.
 
@@ -237,7 +239,7 @@ Con red, el objetivo es la posición del otro jugador y, quieto, mira hacia dond
 `AIMP_SYNC_THROW=1` (`src/throw.c`, hallazgo 17), con red:
 - **Envío:** hooks en `FUN_007b5050` (tirar: el evento de animación `spawn_projectile`) y `FUN_007b5190` (colocar: minas y soltar el ítem de la mano). Cada llamada sale como `AIMP_EVT_THROW` (112 bytes): la matriz de la mano, la velocidad, `time_left` y la plantilla (`Thrown\Flare`…).
 - **Aplicación:** el receptor, si está en el mismo nivel, llama a la misma función por el trampolín (no vuelve a mandarse). El engine instancia el composite `REQUIRED_ASSETS\THROWN\…` y `ProjectileMotion` simula el mismo vuelo.
-- **Protocolo v2:** los eventos pasaron de 52 a 112 bytes de datos. Las dos máquinas tienen que tener la misma versión del mod.
+- **Protocolo v2:** los eventos pasaron de 52 a 112 bytes de datos. **v3** (2026-11-30): `AIMP_EVT_ZONE`. Las dos máquinas tienen que tener la misma versión del mod: con versiones distintas, los paquetes se descartan (`inválidos`).
 - **Corrida 20 (una máquina):** con `AIMP_TRACE_THROW=1;AIMP_THROW_ECHO=1500`, una bengala real se duplicó 1,5 s después, 75 cm al costado, con la misma trayectoria. Falta la prueba con dos máquinas.
 
 `test_throw` lo prueba contra stubs con el prólogo SEH y los `ret` reales de las dos funciones.

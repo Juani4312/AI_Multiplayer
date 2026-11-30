@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Peer de prueba del protocolo del mod (AIMP v2, UDP).
+"""Peer de prueba del protocolo del mod (AIMP v3, UDP).
 
 Hace de "otro jugador": manda un estado falso (una posición que da vueltas en un
 círculo) y muestra, una vez por segundo, lo que recibe del juego.
@@ -39,7 +39,7 @@ print = functools.partial(print, flush=True)
 
 FMT = "<IBBHIIII3ff4f3f8s"  # tiene que coincidir con AimpPkt (mod/src/net.h), 76 bytes
 SIZE = struct.calcsize(FMT)
-MAGIC, VERSION, STATE, BYE, FLAG_PLAYER = 0x504D4941, 2, 2, 3, 1
+MAGIC, VERSION, STATE, BYE, FLAG_PLAYER = 0x504D4941, 3, 2, 3, 1  # v3: AIMP_EVT_ZONE (12)
 assert SIZE == 76, SIZE
 
 

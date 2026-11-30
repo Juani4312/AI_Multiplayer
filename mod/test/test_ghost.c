@@ -362,7 +362,7 @@ int main(void)
     expect(log, "GHOST: desactivando el controlador del clon", 1);
     expect(log, "objetivo (50.00, 1.00, -20.00) [red]", 1);
     expect(log, "GHOST: cambió el jugador local", 1);
-    expect(log, "GHOST: no hay NPC de tipo 6 en el nivel (0 NPCs); se pasa al clon", 1);
+    expect(log, "GHOST: no hay NPC de tipo 6,3 en el nivel (0 NPCs); se pasa al clon", 1);
     expect(log, "GHOST: clonando el pedido de SpawnCharacter (clave 1 -> 65, id 2ff722b201020304 -> 2ff722b242494d50)", 1);
     expect(log, "registro de excepciones (VEH) instalado", 1);
     expect(log, "EXCEPCIÓN 0xc0000005 en ", 1);

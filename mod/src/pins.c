@@ -54,6 +54,15 @@
  * del pool de ítems del nivel (AllocateGCItemsFromPool_1, id c30b5218, on_success de4f553f / on_failure 7c9ec1c7), y
  * cada máquina tiene su pool: el primero que la abre la sortea y en la otra máquina la caja queda saqueada
  * (UI_Container_1, id e10e7b26, emptied 5d29c014: se cierra y se oculta el "usar").
+ * AIMP_SYNC_PINS_ZONES=1 (por defecto; 2026-11-30, pedido del usuario: "si están vivos varios, deben estar todos; si hay
+ * uno solo, avanza solo"): las zonas del jugador (PlayerTriggerBox 2f3efad3, on_entered af66ad73 / on_exited b357f479:
+ * diálogos, terminales de misión como la del Torrens, cinemáticas) se disparan cuando están adentro todos los jugadores
+ * que cuentan: con jugador en el mismo nivel, datos frescos y no caídos (death.c). Cada máquina bloquea su disparo
+ * natural y anota si su jugador está adentro (por pid); el cliente se lo avisa al host (AIMP_EVT_ZONE). El host combina y,
+ * cuando cambia el resultado, dispara el pin en su máquina (inyectado) y lo manda al cliente (AIMP_EVT_PIN, como antes).
+ * Sin compañero que cuente, el disparo natural del host pasa (como sin coop) y se manda. Cuando alguien deja de contar
+ * (cae, se va del nivel, se corta), se recalculan todas las zonas; cuando vuelve a contar, no (las que ya se dispararon
+ * siguen hasta que alguien salga). AIMP_SYNC_PINS_ZONES=0: solo cuenta el host (lo de antes).
  */
 #include "death.h"
 #include "pins.h"
@@ -134,6 +143,10 @@ typedef struct {
     PinEvt p;
     uint32_t level, seq, at, told;
 } PinPend;
+typedef struct {
+    PinEvt p;
+    uint16_t kind; /* AIMP_EVT_PIN o AIMP_EVT_ZONE */
+} OutEvt;
 static AimpNet *g_net;
 static int g_sync; /* 0 apagada, 1 host (manda), 2 cliente (bloquea y aplica) */
 static Rule g_rules[RULES_MAX];
@@ -151,7 +164,7 @@ static const char k_default_map[] = "c30b5218:de4f553f>e10e7b26:5d29c014,c30b521
 static volatile LONG g_sh_quiet_until; /* GetTickCount(): hasta acá no se mandan compartidos (eco de uno aplicado) */
 static uint32_t g_n_quiet;
 static CRITICAL_SECTION g_out_cs;
-static PinEvt g_out[OUT_MAX];
+static OutEvt g_out[OUT_MAX];
 static uint32_t g_nout, g_out_drop;
 static PinPend g_pend[PEND_MAX];
 static int g_npend;
@@ -161,6 +174,244 @@ static uint32_t g_pend_ms = 60000;
 int pins_enabled(void) { return g_on; }
 int pins_sync_enabled(void) { return g_on && g_sync; }
 void pins_test_role(int role) { g_sync = role; }
+
+/* Con g_out_cs tomada. */
+static void out_push_locked(uint16_t kind, uint32_t pid, uint32_t pin, uint32_t type, uint32_t eid, uint32_t mflags)
+{
+    if (g_nout >= OUT_MAX) {
+        g_out_drop++;
+        return;
+    }
+    OutEvt *o = &g_out[g_nout++];
+    o->kind = kind;
+    o->p.pid = pid;
+    o->p.pin = pin;
+    o->p.type = type;
+    o->p.eid = eid;
+    o->p.mflags = mflags;
+}
+
+static void pend_push(const PinEvt *p, uint32_t level, uint32_t seq)
+{
+    if (g_npend == PEND_MAX) {
+        log_printf("PINSYNC: demasiados pines pendientes: se descarta el evento %u", g_pend[0].seq);
+        for (int k = 1; k < g_npend; k++)
+            g_pend[k - 1] = g_pend[k];
+        g_npend--;
+    }
+    PinPend *q = &g_pend[g_npend++];
+    q->p = *p;
+    q->level = level;
+    q->seq = seq;
+    q->at = GetTickCount();
+    q->told = 0;
+}
+
+/* ---- Zonas de todos los vivos (AIMP_SYNC_PINS_ZONES) ---- */
+#define ZONE_SLOTS 4096
+#define ZONE_TYPE 0x2F3EFAD3u /* PlayerTriggerBox */
+#define ZONE_IN 0xAF66AD73u   /* on_entered */
+#define ZONE_OUT 0xB357F479u  /* on_exited */
+typedef struct {
+    uint32_t pid, type, eid, mfl_in, mfl_out;
+    uint8_t used, in_local, in_remote, fired;
+} Zone;
+typedef struct {
+    PinEvt p;
+    int passed; /* el natural del host pasó (sin compañero que cuente) y ya salió al cliente */
+} ZoneChg;
+static Zone g_zone[ZONE_SLOTS];
+static uint32_t g_nzone, g_zone_full, g_zone_lines;
+static int g_zones_on = 1;
+static int g_z_cl = -1, g_z_cr = -1; /* último "cuenta el host" / "cuenta el compañero" (host) */
+static ZoneChg g_zq[OUT_MAX];        /* cambios de presencia del host, para el thread principal (g_out_cs) */
+static uint32_t g_nzq, g_zq_drop;
+static uint32_t g_n_zone_fired, g_n_zone_wait, g_n_zone_remote, g_n_zone_pass;
+
+static int zone_is(uint32_t type, uint32_t pin) { return type == ZONE_TYPE && (pin == ZONE_IN || pin == ZONE_OUT); }
+
+static Zone *zone_get(uint32_t pid, int create)
+{
+    uint32_t i = (pid * 2654435761u) & (ZONE_SLOTS - 1);
+    for (uint32_t n = 0; n < ZONE_SLOTS; n++, i = (i + 1) & (ZONE_SLOTS - 1)) {
+        if (!g_zone[i].used) {
+            if (!create || g_nzone >= ZONE_SLOTS * 3 / 4) {
+                if (create)
+                    g_zone_full++;
+                return NULL;
+            }
+            aimp_memset(&g_zone[i], 0, sizeof g_zone[i]);
+            g_zone[i].used = 1;
+            g_zone[i].pid = pid;
+            g_nzone++;
+            return &g_zone[i];
+        }
+        if (g_zone[i].pid == pid)
+            return &g_zone[i];
+    }
+    return NULL;
+}
+
+static void zones_reset(void)
+{
+    aimp_memset(g_zone, 0, sizeof g_zone);
+    g_nzone = 0;
+    g_z_cl = g_z_cr = -1;
+    EnterCriticalSection(&g_out_cs);
+    g_nzq = 0;
+    LeaveCriticalSection(&g_out_cs);
+}
+
+/* El compañero está en este nivel, con jugador y con datos de hace menos de 3 s (cualquier thread). */
+static int zone_partner_here(void)
+{
+    if (!g_net || !g_net->have_remote || !(g_net->remote.flags & AIMP_FLAG_PLAYER) || g_net->remote.level != g_level)
+        return 0;
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    return t.QuadPart - g_net->remote_at <= 3 * g_freq;
+}
+static int zone_partner_counts(void) { return zone_partner_here() && !death_remote_is_downed(); }
+
+/* Host, thread principal: dispara el pin de la zona acá (inyectado, con reintento) y lo manda al cliente. */
+static void zone_apply(Zone *z, int in, const char *why)
+{
+    uint32_t pin = in ? ZONE_IN : ZONE_OUT;
+    uint32_t mfl = in ? (z->mfl_in ? z->mfl_in : 0x11000000u) : (z->mfl_out ? z->mfl_out : 0x12000000u);
+    PinEvt p = { z->pid, pin, z->type ? z->type : ZONE_TYPE, z->eid, mfl };
+    z->fired = (uint8_t)in;
+    g_n_zone_fired++;
+    pend_push(&p, g_level, 0);
+    EnterCriticalSection(&g_out_cs);
+    out_push_locked(AIMP_EVT_PIN, p.pid, p.pin, p.type, p.eid, p.mflags);
+    LeaveCriticalSection(&g_out_cs);
+    if (g_zone_lines < 3000) {
+        g_zone_lines++;
+        log_printf("ZONA pid %08x: %s en las dos máquinas (%s; host %s, cliente %s)", z->pid, in ? "ENTRARON" : "SALIERON", why,
+                   z->in_local ? "adentro" : "afuera", z->in_remote ? "adentro" : "afuera");
+    }
+}
+
+/* Host, thread principal: la zona está adentro si están adentro todos los que cuentan. */
+static void zone_eval(Zone *z, const char *why)
+{
+    int cl = !death_is_downed(), cr = zone_partner_counts();
+    if (!cl && !cr)
+        return; /* nadie cuenta (caídos los dos): no cambia */
+    int want = (!cl || z->in_local) && (!cr || z->in_remote);
+    if (want != (int)z->fired) {
+        zone_apply(z, want, why);
+        return;
+    }
+    if (!want && (z->in_local || z->in_remote)) {
+        g_n_zone_wait++;
+        if (g_zone_lines < 3000) {
+            g_zone_lines++;
+            log_printf("ZONA pid %08x: espera a todos (%s; host %s%s, cliente %s%s)", z->pid, why, z->in_local ? "adentro" : "afuera",
+                       cl ? "" : " (no cuenta)", z->in_remote ? "adentro" : "afuera", cr ? "" : " (no cuenta)");
+        }
+    }
+}
+
+/* Host, thread principal: cambios de presencia del host y de quién cuenta. */
+static void zones_frame(void)
+{
+    ZoneChg tmp[OUT_MAX];
+    uint32_t n, drop;
+    EnterCriticalSection(&g_out_cs);
+    n = g_nzq;
+    drop = g_zq_drop;
+    aimp_memcpy(tmp, g_zq, n * sizeof tmp[0]);
+    g_nzq = 0;
+    g_zq_drop = 0;
+    LeaveCriticalSection(&g_out_cs);
+    if (drop)
+        log_printf("ZONA: %u cambios de presencia perdidos (cola llena)", drop);
+    for (uint32_t i = 0; i < n; i++) {
+        int in = tmp[i].p.pin == ZONE_IN;
+        Zone *z = zone_get(tmp[i].p.pid, 1);
+        if (!z) {
+            /* Tabla llena: el disparo natural se bloqueó; se aplica tal cual para no perderlo. */
+            if (!tmp[i].passed) {
+                pend_push(&tmp[i].p, g_level, 0);
+                EnterCriticalSection(&g_out_cs);
+                out_push_locked(AIMP_EVT_PIN, tmp[i].p.pid, tmp[i].p.pin, tmp[i].p.type, tmp[i].p.eid, tmp[i].p.mflags);
+                LeaveCriticalSection(&g_out_cs);
+            }
+            continue;
+        }
+        z->type = tmp[i].p.type;
+        z->eid = tmp[i].p.eid;
+        if (in)
+            z->mfl_in = tmp[i].p.mflags;
+        else
+            z->mfl_out = tmp[i].p.mflags;
+        z->in_local = (uint8_t)in;
+        if (tmp[i].passed) {
+            z->fired = (uint8_t)in;
+            g_n_zone_pass++;
+        } else
+            zone_eval(z, in ? "el host entró" : "el host salió");
+    }
+    int cl = !death_is_downed(), here = zone_partner_here(), cr = here && !death_remote_is_downed();
+    if (cl != g_z_cl || cr != g_z_cr) {
+        int dropped = (g_z_cl == 1 && !cl) || (g_z_cr == 1 && !cr);
+        int reset_remote = g_z_cr == 1 && !here; /* se fue del nivel o se cortó: cuando vuelva, avisa de nuevo */
+        if (g_z_cl >= 0 || g_z_cr >= 0)
+            log_printf("ZONA: cuentan host %s, compañero %s%s", cl ? "sí" : "no (caído)",
+                       cr ? "sí" : here ? "no (caído)" : "no (no está en el nivel)", dropped ? ": se recalculan las zonas" : "");
+        g_z_cl = cl;
+        g_z_cr = cr;
+        for (uint32_t i = 0; (dropped || reset_remote) && i < ZONE_SLOTS; i++) {
+            if (!g_zone[i].used)
+                continue;
+            if (reset_remote)
+                g_zone[i].in_remote = 0;
+            if (dropped)
+                zone_eval(&g_zone[i], "cambió quién cuenta");
+        }
+    }
+}
+
+void pins_zone_event(const AimpEvt *e)
+{
+    if (g_sync != 1 || !g_zones_on)
+        return;
+    if (e->size != sizeof(PinEvt)) {
+        log_printf("ZONA: evento %u ignorado (tamaño, %u bytes)", e->seq, e->size);
+        return;
+    }
+    PinEvt pe;
+    aimp_memcpy(&pe, e->data, sizeof pe);
+    if (!zone_is(pe.type, pe.pin)) {
+        log_printf("ZONA: evento %u ignorado (tipo %08x pin %08x)", e->seq, pe.type, pe.pin);
+        return;
+    }
+    if (e->level != g_level) {
+        if (g_zone_lines < 3000) {
+            g_zone_lines++;
+            log_printf("ZONA: evento %u del cliente en otro nivel (%u, acá %u): se ignora", e->seq, e->level, g_level);
+        }
+        return;
+    }
+    Zone *z = zone_get(pe.pid, 1);
+    if (!z) {
+        log_printf("ZONA: tabla llena (%u zonas): se ignora el evento %u", g_nzone, e->seq);
+        return;
+    }
+    int in = pe.pin == ZONE_IN;
+    if (!z->type) {
+        z->type = pe.type;
+        z->eid = pe.eid;
+    }
+    if (in && !z->mfl_in)
+        z->mfl_in = pe.mflags;
+    if (!in && !z->mfl_out)
+        z->mfl_out = pe.mflags;
+    z->in_remote = (uint8_t)in;
+    g_n_zone_remote++;
+    zone_eval(z, in ? "el cliente entró" : "el cliente salió");
+}
 
 static uint32_t rva(uint32_t p) { return p >= (uint32_t)g_aimp_exe ? p - (uint32_t)g_aimp_exe : p; }
 
@@ -357,8 +608,17 @@ static int note(uint32_t ent, void *ctx, const uint32_t *pinp, void *msg, double
     uint32_t mflags = 0;
     if (mobj)
         mem_u32(mobj + 0x20, &mflags);
-    int block = 0, send = 0;
-    if (g_sync && outer && !injected && rule_match(type, pin)) {
+    int block = 0, send = 0, zone = 0, zpass = 0;
+    if (g_sync && g_zones_on && outer && !injected && zone_is(type, pin)) {
+        /* Zona del jugador: la deciden todos los vivos (zones_*). */
+        zone = g_sync;
+        if (g_sync == 2)
+            block = 1; /* el cliente se lo avisa al host y aplica lo que él decida */
+        else if ((zpass = !zone_partner_counts()) != 0)
+            send = 1; /* host sin compañero que cuente: como sin coop, y se manda */
+        else
+            block = 1; /* host: espera a que estén todos */
+    } else if (g_sync && outer && !injected && rule_match(type, pin)) {
         if (g_sync == 2)
             block = 1;
         else
@@ -449,29 +709,25 @@ static int note(uint32_t ent, void *ctx, const uint32_t *pinp, void *msg, double
         log_dump32(t, mobj, MSG_SIZE);
     }
 sync:
-    if (send || msend) {
+    if (send || msend || zone) {
         EnterCriticalSection(&g_out_cs);
-        if (send) {
-            if (g_nout < OUT_MAX) {
-                PinEvt *o = &g_out[g_nout++];
-                o->pid = pid;
-                o->pin = pin;
-                o->type = type;
-                o->eid = eid;
-                o->mflags = mflags;
+        if (send)
+            out_push_locked(AIMP_EVT_PIN, pid, pin, type, eid, mflags);
+        if (msend) /* el tipo de la hermana no se conoce acá; el que recibe la busca por pid */
+            out_push_locked(AIMP_EVT_PIN, m_pid, m_pin, 0, m_eid, 0);
+        if (zone == 2) /* cliente: su presencia, al host */
+            out_push_locked(AIMP_EVT_ZONE, pid, pin, type, eid, mflags);
+        if (zone == 1) { /* host: su presencia, para el thread principal */
+            if (g_nzq < OUT_MAX) {
+                ZoneChg *c = &g_zq[g_nzq++];
+                c->p.pid = pid;
+                c->p.pin = pin;
+                c->p.type = type;
+                c->p.eid = eid;
+                c->p.mflags = mflags;
+                c->passed = zpass;
             } else
-                g_out_drop++;
-        }
-        if (msend) {
-            if (g_nout < OUT_MAX) {
-                PinEvt *o = &g_out[g_nout++];
-                o->pid = m_pid;
-                o->pin = m_pin;
-                o->type = 0; /* el de la hermana no se conoce acá; el que recibe la busca por pid */
-                o->eid = m_eid;
-                o->mflags = 0;
-            } else
-                g_out_drop++;
+                g_zq_drop++;
         }
         LeaveCriticalSection(&g_out_cs);
     }
@@ -479,8 +735,9 @@ sync:
         g_n_blocked++;
         if (g_sync_lines < 400) {
             g_sync_lines++;
-            log_printf("PINSYNC bloqueado (lo decide el host): tipo %08x id %08x pid %08x pin %08x mfl %08x%s", type, eid, pid, pin,
-                       mflags, other ? " (otro thread)" : "");
+            log_printf("PINSYNC bloqueado (%s): tipo %08x id %08x pid %08x pin %08x mfl %08x%s",
+                       g_sync == 2 ? "lo decide el host" : "zona: espera a todos los vivos", type, eid, pid, pin, mflags,
+                       other ? " (otro thread)" : "");
         }
     }
     return block;
@@ -640,6 +897,10 @@ int pins_install_at(void *target, AimpNet *net)
                 p++;
         }
         log_printf("AIMP_SYNC_PINS_SHARED_MAP: %d pines que se mandan como el de una hermana [%s]", g_nmap, s8);
+        g_zones_on = aimp_env_int(L"AIMP_SYNC_PINS_ZONES", 1) != 0;
+        log_printf("AIMP_SYNC_PINS_ZONES=%d: %s", g_zones_on,
+                   g_zones_on ? "las zonas del jugador (PlayerTriggerBox) esperan a todos los jugadores vivos; con uno solo vivo, avanza solo"
+                              : "las zonas del jugador las decide solo el host");
         if (!net || !net->mode)
             log_printf("AIMP_SYNC_PINS=1 sin red (AIMP_NET): no se sincroniza nada");
         else {
@@ -715,6 +976,9 @@ void pins_report_totals(const char *why)
     if (g_sync)
         log_printf("PINSYNC totales (%s): %u mandados, %u bloqueados, %u aplicados, %u vencidos, %d pendientes; índice: %u armados, %u entidades; %u compartidos no devueltos (eco)",
                    why, g_n_sent, g_n_blocked, g_n_applied, g_n_expired, g_npend, g_ix_builds, g_nix, g_n_quiet);
+    if (g_sync == 1 && g_zones_on)
+        log_printf("ZONA totales (%s): %u zonas, %u disparadas para los dos, %u esperas, %u avisos del cliente, %u naturales sin compañero, %u sin lugar",
+                   why, g_nzone, g_n_zone_fired, g_n_zone_wait, g_n_zone_remote, g_n_zone_pass, g_zone_full);
 }
 
 /* ---- Reinyección ---- */
@@ -1176,24 +1440,15 @@ void pins_remote_event(const AimpEvt *e)
             return;
         }
     }
-    if (g_npend == PEND_MAX) {
-        log_printf("PINSYNC: demasiados pines pendientes: se descarta el evento %u", g_pend[0].seq);
-        for (int k = 1; k < g_npend; k++)
-            g_pend[k - 1] = g_pend[k];
-        g_npend--;
-    }
-    PinPend *q = &g_pend[g_npend++];
-    aimp_memcpy(&q->p, e->data, sizeof q->p);
-    q->level = e->level;
-    q->seq = e->seq;
-    q->at = GetTickCount();
-    q->told = 0;
+    PinEvt pe;
+    aimp_memcpy(&pe, e->data, sizeof pe);
+    pend_push(&pe, e->level, e->seq);
 }
 
 static void sync_frame_pins(uint32_t level)
 {
     if (g_sync && g_net) {
-        PinEvt tmp[OUT_MAX];
+        OutEvt tmp[OUT_MAX];
         uint32_t n, drop;
         EnterCriticalSection(&g_out_cs);
         n = g_nout;
@@ -1203,13 +1458,20 @@ static void sync_frame_pins(uint32_t level)
         LeaveCriticalSection(&g_out_cs);
         uint32_t sent = 0;
         for (; sent < n; sent++) {
-            if (!net_event(g_net, AIMP_EVT_PIN, level, &tmp[sent], sizeof tmp[sent]))
+            const PinEvt *pe = &tmp[sent].p;
+            if (!net_event(g_net, tmp[sent].kind, level, pe, sizeof *pe))
                 break; /* cola llena o sin par: lo que falta sale en el próximo frame */
             g_n_sent++;
-            if (g_sync_lines < 400) {
+            if (tmp[sent].kind == AIMP_EVT_ZONE) {
+                if (g_zone_lines < 3000) {
+                    g_zone_lines++;
+                    log_printf("ZONA al host: %s pid %08x (id %08x, nivel %u)", pe->pin == ZONE_IN ? "entré a" : "salí de", pe->pid,
+                               pe->eid, level);
+                }
+            } else if (g_sync_lines < 400) {
                 g_sync_lines++;
                 log_printf("PINSYNC al %s: tipo %08x id %08x pid %08x pin %08x mfl %08x (nivel %u)", g_sync == 1 ? "cliente" : "host",
-                           tmp[sent].type, tmp[sent].eid, tmp[sent].pid, tmp[sent].pin, tmp[sent].mflags, level);
+                           pe->type, pe->eid, pe->pid, pe->pin, pe->mflags, level);
             }
         }
         EnterCriticalSection(&g_out_cs);
@@ -1292,6 +1554,9 @@ void pins_frame(int64_t now, uint32_t level)
         g_level_at = now_ms;
         g_ix_dirty = 1;
         g_ix_auto_done = 0;
+        if (g_nzone)
+            log_printf("ZONA: cambio de nivel: se olvidan %u zonas", g_nzone);
+        zones_reset();
     }
     /* Con traza: un índice de verificación 10 s después de entrar al nivel (la carga ya pasó). */
     if (!g_ix_auto_done && g_per_key > 0 && g_level && GetTickCount() - g_level_at > 10000) {
@@ -1302,6 +1567,8 @@ void pins_frame(int64_t now, uint32_t level)
         g_next_file_check = now + g_freq / 4;
         check_file();
     }
+    if (g_sync == 1 && g_zones_on)
+        zones_frame();
     if (g_sync)
         sync_frame_pins(level);
 }

@@ -12,7 +12,7 @@
  */
 
 #define AIMP_NET_MAGIC 0x504D4941u /* "AIMP" */
-#define AIMP_NET_VERSION 2 /* v2: eventos de 112 bytes de datos (AIMP_EVT_THROW) */
+#define AIMP_NET_VERSION 3 /* v2: eventos de 112 bytes de datos (AIMP_EVT_THROW); v3: zonas de todos los vivos (AIMP_EVT_ZONE) */
 #define AIMP_PKT_STATE 2
 #define AIMP_PKT_BYE 3
 #define AIMP_PKT_EVENT 4    /* evento discreto (fase 5): se manda 3 veces, el receptor descarta repetidos */
@@ -30,6 +30,7 @@
 #define AIMP_EVT_INV_FULL 9 /* inventario completo del host (inv.c): InvFull de inv.h */
 #define AIMP_EVT_SESSION 10 /* huella de la partida cargada (session.c): SessionEvt de session.h */
 #define AIMP_EVT_OPTIONS 11 /* opciones del coop que decide el host (diff.c): OptionsEvt de diff.h */
+#define AIMP_EVT_ZONE 12   /* el cliente entró o salió de una zona del jugador (pins.c): pid | pin | tipo | id | flags (5 x u32) */
 #define AIMP_EVT_DATA 112
 #define AIMP_EVT_QUEUE 16
 #define AIMP_EVT_REPEAT 3

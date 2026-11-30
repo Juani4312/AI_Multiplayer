@@ -340,6 +340,10 @@ void sync_frame(AimpNet *net, uint32_t level)
             pins_remote_event(&e);
             continue;
         }
+        if (e.kind == AIMP_EVT_ZONE) { /* el cliente entró o salió de una zona del jugador (pins.c) */
+            pins_zone_event(&e);
+            continue;
+        }
         if (e.kind == AIMP_EVT_THROW) { /* objetos arrojados y colocados (throw.c, hallazgo 17) */
             if (throws)
                 throw_remote_event(&e, level);

@@ -86,7 +86,12 @@ static float g_vec[4] __attribute__((aligned(16)));
 #define SC_REQ_SIZE 0xF0
 static uint8_t g_scq[MAX_REQS][SC_REQ_SIZE];
 static int g_prefer_female = 1, g_skel_logged;
-static int g_mode, g_state = G_OFF, g_from_key = -1, g_npc_type = 6, g_obs_logged, g_warned_npc, g_chosen_once;
+static int g_mode, g_state = G_OFF, g_from_key = -1, g_obs_logged, g_warned_npc, g_chosen_once;
+/* AIMP_GHOST_NPC_TYPE: tipos de NPC que sirven de avatar, en orden de preferencia (2026-11-30: "6,3"; en el Torrens los
+ * civiles son de tipo 3 y no hay de tipo 6). */
+#define NPC_TYPES_MAX 8
+static int g_npc_types[NPC_TYPES_MAX] = { 6, 3 }, g_n_npc_types = 2;
+static char g_npc_types_s[48] = "6,3";
 static int64_t g_last_pick;
 /* AIMP_GHOST_FEMALE_SPAWN (2026-11-21, corrida 158): si al elegir el avatar no hay ninguna mujer cargada, se reinyecta un
  * pin de los scripts del nivel que solo hace aparecer a una NPC mujer ("nivel:pid:pin,..."; tabla de
@@ -471,7 +476,34 @@ int ghost_install(void)
             g_clone_name[i] = 0;
         }
     }
-    g_npc_type = aimp_env_int(L"AIMP_GHOST_NPC_TYPE", 6);
+    {
+        wchar_t wt[48];
+        if (aimp_env_str(L"AIMP_GHOST_NPC_TYPE", wt, 48)) {
+            int n = 0, v = 0, have = 0;
+            for (const wchar_t *q = wt;; q++) {
+                if (*q >= L'0' && *q <= L'9') {
+                    v = v * 10 + (*q - L'0');
+                    have = 1;
+                } else {
+                    if (have && n < NPC_TYPES_MAX)
+                        g_npc_types[n++] = v;
+                    v = have = 0;
+                    if (!*q)
+                        break;
+                }
+            }
+            if (n) {
+                g_n_npc_types = n;
+                size_t l = 0;
+                g_npc_types_s[0] = 0;
+                for (int k = 0; k < n && l + 4 < sizeof g_npc_types_s; k++) {
+                    aimp_snprintf(g_npc_types_s + l, sizeof g_npc_types_s - l, "%s%d", k ? "," : "", g_npc_types[k]);
+                    while (g_npc_types_s[l])
+                        l++;
+                }
+            }
+        }
+    }
     g_prefer_female = aimp_env_int(L"AIMP_GHOST_PREFER_FEMALE", 1);
     {
         wchar_t wf[512];
@@ -590,8 +622,8 @@ int ghost_install(void)
             aimp_snprintf(dur, sizeof dur, "durante %d ms", npc_ms);
         else
             aimp_snprintf(dur, sizeof dur, "sin límite");
-        log_printf("AIMP_GHOST=%d (fase 4, experimental: %s): empieza %d ms después de que aparece el jugador; NPC de tipo %d %s",
-                   g_mode, names[g_mode], delay, g_npc_type, dur);
+        log_printf("AIMP_GHOST=%d (fase 4, experimental: %s): empieza %d ms después de que aparece el jugador; NPC de tipo %s %s",
+                   g_mode, names[g_mode], delay, g_npc_types_s, dur);
         if (g_walk) {
             char rs[96];
             if (g_walk_restart_cm > 0)
@@ -847,9 +879,22 @@ static void pick_npc(const Chars *c, int64_t now)
     uint32_t best = 0, best_i = 0, fem = 0, fem_i = 0, n = 0;
     char sk[24], all[160];
     all[0] = 0;
+    /* El primer tipo de la lista que tenga algún NPC en el nivel; entre esos, como antes (la primera, o una mujer). */
+    int rank = -1;
     for (uint32_t i = 0; i < c->nnpc; i++) {
         uint32_t def = 0, type = 0;
-        if (c->npc[i] && mem_u32(c->npc[i] + CHR_DEF, &def) && def && mem_u32(def + DEF_TYPE, &type) && (int)type == g_npc_type) {
+        if (c->npc[i] && mem_u32(c->npc[i] + CHR_DEF, &def) && def && mem_u32(def + DEF_TYPE, &type))
+            for (int k = 0; k < g_n_npc_types && (rank < 0 || k < rank); k++)
+                if ((int)type == g_npc_types[k]) {
+                    rank = k;
+                    break;
+                }
+    }
+    int want_type = rank >= 0 ? g_npc_types[rank] : -1;
+    for (uint32_t i = 0; i < c->nnpc; i++) {
+        uint32_t def = 0, type = 0;
+        if (rank >= 0 && c->npc[i] && mem_u32(c->npc[i] + CHR_DEF, &def) && def && mem_u32(def + DEF_TYPE, &type) &&
+            (int)type == want_type) {
             if (!best) {
                 best = c->npc[i];
                 best_i = i;
@@ -876,16 +921,16 @@ static void pick_npc(const Chars *c, int64_t now)
         best_i = fem_i;
     }
     if (best && !g_skel_logged) {
-        log_printf("GHOST: candidatos de tipo %d por esqueleto: %s; se elige NPCs[%u]%s", g_npc_type, all, best_i,
+        log_printf("GHOST: candidatos de tipo %d (de %s) por esqueleto: %s; se elige NPCs[%u]%s", want_type, g_npc_types_s, all, best_i,
                    fem && g_prefer_female ? " (mujer)" : g_prefer_female ? " (no hay mujeres)" : "");
         g_skel_logged = 1;
     }
     if (!best) {
         if (g_mode == 2) {
-            log_printf("GHOST: no hay NPC de tipo %d en el nivel (%u NPCs); se pasa al clon", g_npc_type, c->nnpc);
+            log_printf("GHOST: no hay NPC de tipo %s en el nivel (%u NPCs); se pasa al clon", g_npc_types_s, c->nnpc);
             g_t0 = now - g_npc_ticks; /* para que siga con el clon */
         } else if (!g_warned_npc) {
-            log_printf("GHOST: no hay NPC de tipo %d en el nivel (%u NPCs); se reintenta cada 1 s", g_npc_type, c->nnpc);
+            log_printf("GHOST: no hay NPC de tipo %s en el nivel (%u NPCs); se reintenta cada 1 s", g_npc_types_s, c->nnpc);
             g_warned_npc = 1;
         }
         return;
