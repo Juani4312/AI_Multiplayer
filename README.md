@@ -109,7 +109,7 @@ Las corridas se pueden hacer sin nadie al teclado y sin otra máquina (Linux, Pr
 
 ## Estado actual y siguiente paso
 
-- **Último (2026-11-30, tarde):** pausa compartida verificada en el juego; **avatar propio** (copia de un civil del nivel que ningún guion maneja; aparece cuando llega el compañero y se oculta si se va) probado con el peer en el aeropuerto, `safezone` y el Torrens, y activado por defecto; sin falsas alarmas de "partidas distintas". `mod/dist`: `winmm.dll` `14b60899…` (protocolo v3; el amigo tiene que actualizar).
+- **Último (2026-11-30, tarde):** pausa compartida verificada en el juego; **avatar propio** (copia de un civil del nivel que ningún guion maneja; aparece cuando llega el compañero y se oculta si se va) probado con el peer en el aeropuerto, `safezone` y el Torrens, y activado por defecto; sin falsas alarmas de "partidas distintas". `mod/dist` al día (protocolo v3; el amigo tiene que actualizar).
 - **Antes (2026-11-29/30):** primera partida de verdad con el amigo, del Torrens al aeropuerto, y los arreglos que salieron de ahí (la historia manda sobre el avatar, zonas por el primero que llega, fps en Sevastopol, generador/terminal/radio compartidos, medikit, pausa).
 - **Siguiente:** otra partida de a dos desde `saves/airport-coop.tar.gz` para ver el avatar propio en las dos máquinas, y el medikit en la mano (lo tiene que probar una persona).
 - Detalle y pendientes: `work/PROGRESS.md`. Historial de sesiones: `work/HISTORIAL.md`.
