@@ -6,6 +6,14 @@ Lo que se hizo en cada sesión, del más nuevo al más viejo. Antes estaba al fi
 - Evidencia de cada corrida: `work/NOTES.md`.
 - Log cronológico corto: `work/LOG.md`.
 
+**2026-11-30, tarde (sesión local, corridas 192–198):**
+- **Pausa compartida verificada en el juego:** la pausa del compañero congela el juego 10 s con el aviso "Your partner paused the game"; el START propio le llega al otro (cada 2 s) y la salida también. Limitación: mientras el compañero está en pausa no se puede abrir el menú propio (con cualquier bit de pausa el juego no atiende START).
+- **Avatar propio** (pedido del usuario: "un modelo fijo que no se pise con otros NPC"): el mod crea un personaje nuevo copiando el pedido de spawn de un civil cargado (mujer si hay) en vez de tomar uno del nivel. Aparece cuando el compañero llega al nivel, camina y corre como títere, se oculta y queda quieto si el compañero se va, y se recrea al recargar (el juego libera su lugar). Ningún guion lo maneja. Probado con el peer en el aeropuerto (civil), en `safezone` (Dave; el "usar" remoto lo hace él) y en el Torrens (copia de Taylor). Queda por defecto (`AIMP_GHOST_OWN=1`); si no se puede, toma un NPC del nivel como antes. En niveles sin humanos cargados (el hospital del save `alien`) sigue sin haber avatar.
+- **Huella de la partida:** sin las falsas alarmas "PARTIDAS DISTINTAS" de la partida con el amigo (cuando uno termina de cargar antes, al recargar, o con el traje del Torrens).
+- **Medikit en la mano:** el mando virtual no pone ítems en la mano; el guardado corre (probado con el detector), pero el caso del medikit lo tiene que probar una persona.
+- `mod/dist`: `winmm.dll` `14b60899…`, `xinput1_3.dll` `0165dc7a…` (protocolo v3: el amigo tiene que actualizar). Tests nuevos: `test_own`, huella en `test_sync`.
+- **Siguiente:** otra partida de a dos desde `saves/airport-coop.tar.gz` para ver el avatar propio en las dos máquinas (y una escena con guion en el Torrens si vuelven ahí); el medikit en la mano jugando.
+
 **2026-11-29/30 (primera partida de verdad con el amigo, Torrens → aeropuerto; corridas 185–191):**
 - **Jugado de a dos** (papito host, el amigo en Windows por Tailscale): del Torrens hasta el aeropuerto de Sevastopol. Lo que fue saliendo se arregló sobre la marcha (detalle y evidencia en `work/NOTES.md`, 2026-11-30):
   - **Briefing de Verlaine trabado:** el avatar era Taylor y el mod le bloqueaba las órdenes del guion. Ahora, si un script le da una orden al NPC del avatar, el mod lo suelta y toma otro (`AIMP_GHOST_SCRIPT_RELEASE`). Verificado jugando.
