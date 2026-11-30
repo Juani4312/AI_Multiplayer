@@ -177,11 +177,16 @@ static const char k_default_shared_ids[] = "09de34ae:052a6840,e10e7b26:5d29c014,
  * PROXY (vtable rva 0xF1271C: los 88 disparos de PROXY de la traza del aeropuerto, y solo ellos), que repiten el pin del
  * composite al que apuntan y si no se dispararía dos veces. Por defecto: AYZ\Controls\Wall_Generator (a493a82b)
  * .complete (80170d7d) y TerminalContent (ff945a1e, las opciones de las terminales: power_on, kill_power...)
- * .selected (ec54919a). */
+ * .selected (ec54919a). 2026-11-30 (censo de los volcados: composites con un "usar"): las otras estaciones de energía
+ * terminan con la misma salida complete (80170d7d): AYZ\_Props_\Interactive\Generic\Power_Generator_Control (1a410713;
+ * SCI_HospitalLower Power_Generator_LEFT/RIGHT, ENG_ReactorCore, HAB_CorporatePent) y AYZ\Controls\Electric_Junction
+ * (4229846f; ENG_ReactorCore, SCI_AndroidLab, Solace, TECH_Hub). Mismo mecanismo que el generador. Corrida 205: el complete de
+ * Power_Generator_LEFT inyectado en el hospital arranca la cadena del guion (botones de la puerta, chispas); la
+ * Electric_Junction, sin probar. */
 #define VT_PROXY_RVA 0x00F1271Cu
 static uint32_t g_sht_type[SHARED_MAX], g_sht_pin[SHARED_MAX];
 static int g_nshared_type;
-static const char k_default_shared_types[] = "a493a82b:80170d7d,ff945a1e:ec54919a";
+static const char k_default_shared_types[] = "a493a82b:80170d7d,ff945a1e:ec54919a,1a410713:80170d7d,4229846f:80170d7d";
 static uint32_t g_map_eid[SHARED_MAX], g_map_pin[SHARED_MAX], g_map_eid2[SHARED_MAX], g_map_pin2[SHARED_MAX];
 static int g_nmap;
 static const char k_default_map[] = "c30b5218:de4f553f>e10e7b26:5d29c014,c30b5218:7c9ec1c7>e10e7b26:5d29c014";
