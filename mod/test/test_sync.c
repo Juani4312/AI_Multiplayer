@@ -288,6 +288,12 @@ int main(void)
             for (unsigned r = 0; r < 65536; r += 16)
                 sum += loot_scale(1, 75, r);
             CHECK(ok && sum > 3000 && sum < 3150, "botín: x2, x0,5 y x1,5 con redondeo al azar (1 al 75%%: %d de 4096)", sum);
+            int k3 = 0;
+            for (unsigned r = 0; r < 65536; r += 16)
+                k3 += loot_box_keep(3, 50, r);
+            CHECK(loot_box_keep(3, 100, 0) == 3 && loot_box_keep(0, 50, 0) == 0 && loot_box_keep(1, 75, 0) == 1 && loot_box_keep(1, 75, 0xFFFF) == 0 &&
+                      k3 > 6000 && k3 < 6290,
+                  "botín por caja: 3 ranuras al 50%% llenan 1,5 en promedio (%d de 4096 cajas)", k3);
         }
         diff_install(&cli); /* el hook del cargador falla en la imagen falsa; solo hace falta la red */
         diff_set_local(0);
