@@ -87,6 +87,11 @@ static float g_vec[4] __attribute__((aligned(16)));
 static uint8_t g_scq[MAX_REQS][SC_REQ_SIZE];
 static int g_prefer_female = 1, g_skel_logged;
 static int g_mode, g_state = G_OFF, g_from_key = -1, g_obs_logged, g_warned_npc, g_chosen_once;
+/* AIMP_GHOST_FROM_TYPE (2026-11-30, modelo propio para el avatar): sin AIMP_GHOST_FROM, el clon sale del último pedido de
+ * ese tipo (6 = INNOCENT) en vez del jugador (tipo 0). Con AIMP_GHOST_CLONE_AUTH=1 el pedido de autoridad de un NPC no
+ * se ata a una plaza de jugador (+0x4C = 0): un NPC propio, con el modelo de ese civil, que ningún guion maneja.
+ * NOTES 2026-11-30 (03:50); sin probar en el juego. */
+static int g_from_type;
 /* AIMP_GHOST_NPC_TYPE: tipos de NPC que sirven de avatar, en orden de preferencia (2026-11-30: "6,3"; en el Torrens los
  * civiles son de tipo 3 y no hay de tipo 6). */
 #define NPC_TYPES_MAX 8
@@ -473,6 +478,7 @@ int ghost_install(void)
     g_delay_ticks = g_freq * (delay < 0 ? 0 : delay) / 1000;
     g_npc_ticks = npc_ms > 0 ? g_freq * npc_ms / 1000 : 0;
     g_from_key = aimp_env_int(L"AIMP_GHOST_FROM", -1);
+    g_from_type = aimp_env_int(L"AIMP_GHOST_FROM_TYPE", 0);
     g_clone_auth = aimp_env_int(L"AIMP_GHOST_CLONE_AUTH", 0);
     g_front_cm = aimp_env_int(L"AIMP_GHOST_FRONT_CM", 0);
     g_walk_lead_ms = aimp_env_int(L"AIMP_GHOST_WALK_LEAD_MS", 400);
@@ -999,7 +1005,7 @@ static void do_spawn(const Chars *c, int64_t now)
     for (LONG k = total; k > 0 && k > total - MAX_REQS; k--) {
         const uint8_t *r = g_scq[(k - 1) % MAX_REQS];
         uint32_t key = rd32(r + SREQ_KEY), type = rd32(r + SREQ_TYPE);
-        if ((g_from_key < 0 && type == 0) || (g_from_key >= 0 && key == (uint32_t)g_from_key)) {
+        if ((g_from_key < 0 && type == (uint32_t)g_from_type) || (g_from_key >= 0 && key == (uint32_t)g_from_key)) {
             found = (int)((k - 1) % MAX_REQS);
             break;
         }
@@ -1056,7 +1062,7 @@ static void do_spawn_auth(const Chars *c, int64_t now)
     for (LONG k = total; k > 0 && k > total - MAX_REQS; k--) {
         const uint8_t *r = g_req[(k - 1) % MAX_REQS];
         uint32_t key = rd32(r + SREQ_KEY), type = rd32(r + SREQ_TYPE);
-        if ((g_from_key < 0 && type == 0) || (g_from_key >= 0 && key == (uint32_t)g_from_key)) {
+        if ((g_from_key < 0 && type == (uint32_t)g_from_type) || (g_from_key >= 0 && key == (uint32_t)g_from_key)) {
             found = (int)((k - 1) % MAX_REQS);
             break;
         }
