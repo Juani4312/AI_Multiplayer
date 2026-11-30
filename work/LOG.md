@@ -297,3 +297,5 @@
 - 14:25 (2026-11-30) Corridas 199–200: botín verificado con una caja intacta del Torrens; corte por caja en loot.c (FUN_007a4a70 corta en el primer sorteo vacío).
 - 14:30 (2026-11-30) Corrida 201: avatar propio = copia de la obrera que hace aparecer el disparador del nivel (safezone).
 - 14:35 (2026-11-30) Corrida 202: cartel al apretar START/ESC con el compañero en pausa.
+- 14:45 (2026-11-30) Corrida 203: el FIRE del checkpoint de arranque no guardó; defensa: reusar un clon del mod que ya esté en el nivel (test_own).
+- 14:55 (2026-11-30) Censo de "usar" en los volcados; Power_Generator_Control y Electric_Junction a los tipos compartidos (complete). Corrida 205: generador del hospital por el peer → cadena del guion. dist 9e683d91.

@@ -14,6 +14,8 @@ Lo que se hizo en cada sesión, del más nuevo al más viejo. Antes estaba al fi
 - **Botín verificado abriendo una caja intacta** (armario del Torrens). Arreglo: el juego deja de llenar una caja en el primer sorteo vacío, así que "Reducido" y "Escaso" vaciaban cajas enteras; ahora se decide por caja cuántas ranuras se llenan (en promedio, el porcentaje elegido).
 - **Avatar propio mujer** donde no hay mujeres cargadas (`HAB_ShoppingCentre`): hace aparecer a la obrera y la copia.
 - **Pausa:** si el compañero está en pausa y apretás START/ESC, un cartel explica que el menú se abre cuando vuelva.
+- **Más interacciones compartidas:** censo de los "usar" de todos los niveles; las estaciones de energía (`Power_Generator_Control`, como los generadores del hospital, y `Electric_Junction`) comparten su resultado como el generador del aeropuerto (verificado con el del hospital). Los paneles de corte son casi todos de puertas, que ya se comparten.
+- **Avatar propio y saves:** si un save trajera el clon, se lo reusa (no se acumulan).
 - `mod/dist`: `winmm.dll` `14b60899…`, `xinput1_3.dll` `0165dc7a…` (protocolo v3: el amigo tiene que actualizar). Tests nuevos: `test_own`, huella en `test_sync`.
 - **Siguiente:** otra partida de a dos desde `saves/airport-coop.tar.gz` para ver el avatar propio en las dos máquinas (y una escena con guion en el Torrens si vuelven ahí); el medikit en la mano jugando.
 
