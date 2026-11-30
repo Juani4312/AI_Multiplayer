@@ -369,7 +369,7 @@ int main(void)
         expect_n(log, "PIN totales (test): 16 disparos, 5 (entidad, pin) distintos", 1);
         expect_n(log, "3 entidades (3 nodos, 1 composites, 1 raíces, prof. máx. 1)", 2);
         expect_n(log, "contra lo visto: 4 ok, 0 con otro subobjeto, 0 faltan", 2);
-        expect_n(log, "por índice), mensaje vacío, mfl 01000000 -> 01000000", 1);
+        expect_n(log, "por índice), mensaje armado, mfl 01000000 -> 01000000", 1);
         expect_n(log, "(BLOQUEADO)", 2);
         expect_n(log, "PINSYNC bloqueado (lo decide el host): tipo 2f3efad3", 2);
         expect_n(log, "PINSYNC aplicado (evento 7)", 1);

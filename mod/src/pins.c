@@ -1130,6 +1130,15 @@ static uint32_t parse_hex(const char **pp)
 static int in_image(uint32_t p, uint32_t n) { return p >= (uint32_t)g_aimp_exe && p + n <= (uint32_t)g_aimp_exe + AIMP_EXPECT_SIZEOFIMAGE; }
 
 /* ¿vt es una vtable de EntityInterface (FUN_008be0d0 en +0x394)? Con caché. */
+/* Los CompositeInstance redefinen el disparo (2026-11-30, corrida 187): su EntityInterface (objeto completo +0x1C, vtable
+ * rva 0xFE196C) tiene en +0x394 FUN_00965920 (leído en runtime), que reparte el pin a la lista interna del composite
+ * (FUN_00924110 + FUN_00930490: lo que entra) y después llama a FUN_008be0d0 (los links: los PROXY de la misión). */
+#define AIMP_RVA_FIRE_PIN_COMPOSITE 0x00565920u
+static int fire_fn_ok(uint32_t f)
+{
+    return f == (uint32_t)g_aimp_exe + AIMP_RVA_FIRE_PIN || f == (uint32_t)g_aimp_exe + AIMP_RVA_FIRE_PIN_COMPOSITE;
+}
+
 static int is_iface_vt(uint32_t vt)
 {
     if (!vt || !in_image(vt, ENT_VT_FIRE + 4))
@@ -1140,14 +1149,14 @@ static int is_iface_vt(uint32_t vt)
             return g_vc_val[hsh] == 1;
         if (!g_vc_key[hsh]) {
             uint32_t f = 0;
-            int yes = mem_u32(vt + ENT_VT_FIRE, &f) && f == (uint32_t)g_aimp_exe + AIMP_RVA_FIRE_PIN;
+            int yes = mem_u32(vt + ENT_VT_FIRE, &f) && fire_fn_ok(f);
             g_vc_key[hsh] = vt;
             g_vc_val[hsh] = yes ? 1 : 2;
             return yes;
         }
     }
     uint32_t f = 0;
-    return mem_u32(vt + ENT_VT_FIRE, &f) && f == (uint32_t)g_aimp_exe + AIMP_RVA_FIRE_PIN;
+    return mem_u32(vt + ENT_VT_FIRE, &f) && fire_fn_ok(f);
 }
 
 /* Subobjeto EntityInterface del objeto completo: primer puntero (desde +4) a una vtable de entidad. */
@@ -1391,14 +1400,26 @@ static void inject(uint32_t ent, uint32_t outer, const uint32_t *hsnap, const ui
     hc[3] = outer;
     aimp_memcpy(mc, msnap, MSG_SIZE);
     mc[9] = 0x10000000;
-    void *ctx_slot = hc, *msg_slot = mc;
+    /* Los slots (Handle **, Msg **) también en el heap (corrida 187): si el pin va a una entidad de otro composite, el
+     * motor lo entrega en diferido (FUN_009271c0) y no conviene que apunten al stack de esta función. */
+    void **slots = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 16);
+    if (!slots)
+        return;
+    slots[0] = hc;
+    slots[1] = mc;
     uint32_t pin_v = pin;
     g_win_lines = 0;
     g_win_until = GetTickCount() + 1500;
     g_inj_pin = pin;
     g_inj_ent = ent;
     g_injecting = 1;
-    det_fire((void *)(uintptr_t)ent, NULL, &ctx_slot, &pin_v, &msg_slot, 0.0, 0);
+    /* Por la vtable si la entidad redefine el disparo (los composites: FUN_00965920, que reparte adentro y termina en
+     * FUN_008be0d0, o sea en det_fire); si no, directo al detour, como siempre. */
+    uint32_t vt = 0, f = 0;
+    if (mem_u32(ent, &vt) && mem_u32(vt + ENT_VT_FIRE, &f) && f == (uint32_t)g_aimp_exe + AIMP_RVA_FIRE_PIN_COMPOSITE)
+        ((FireFn)(uintptr_t)f)((void *)(uintptr_t)ent, NULL, &slots[0], &pin_v, &slots[1], 0.0, 0);
+    else
+        det_fire((void *)(uintptr_t)ent, NULL, &slots[0], &pin_v, &slots[1], 0.0, 0);
     g_injecting = 0;
     g_inj_ent = 0;
     g_injected++;
@@ -1471,10 +1492,13 @@ static int fire_ex(uint32_t id, uint32_t pin, uint32_t mflags, const char **why)
         int t = find_template(pid, type, pin, msnap, &tfrom);
         LeaveCriticalSection(&g_cs);
         if (!t) {
-            /* Sin ningún mensaje visto: uno vacío con la clase pedida. */
+            /* Sin ningún mensaje visto: uno armado. Los 1313 mensajes volcados en el aeropuerto (corrida 187) tienen la
+             * clase 6575ca9b en +0 y un handle en +8; acá va el de la propia entidad. */
             aimp_memset(msnap, 0, sizeof msnap);
+            msnap[0] = 0x6575CA9Bu;
+            msnap[2] = e->h;
             msnap[8] = mflags;
-            tfrom = "mensaje vacío";
+            tfrom = "mensaje armado";
         }
         via = "índice";
     }
@@ -1615,7 +1639,7 @@ static void sync_frame_pins(uint32_t level)
             int done = q->level == level && fire_ex(q->p.pid, q->p.pin, q->p.mflags, &why);
             if (done) {
                 g_n_applied++;
-                if (shared_match(q->p.pid, q->p.eid, q->p.pin))
+                if (shared_match(q->p.pid, q->p.eid, q->p.pin) || type_shared_match(q->p.type, q->p.pin))
                     InterlockedExchange(&g_sh_quiet_until, (LONG)(GetTickCount() + 2000));
                 log_printf("PINSYNC aplicado (evento %u): tipo %08x id %08x pid %08x pin %08x", q->seq, q->p.type, q->p.eid, q->p.pid,
                            q->p.pin);
@@ -1633,9 +1657,11 @@ static void sync_frame_pins(uint32_t level)
                            level, why);
             }
             g_pend[w++] = *q;
-            if (q->level == level) {
+            /* En orden: si este no se pudo, los siguientes esperan; pero no más de 2 s (corrida 187: un evento que no se
+             * podía aplicar frenó 60 s a los dos que venían atrás). Él sigue reintentando hasta vencer. */
+            if (q->level == level && now - q->at <= 2000) {
                 r++;
-                break; /* en orden: si este no se pudo, los siguientes esperan */
+                break;
             }
         }
         for (; r < g_npend; r++)
