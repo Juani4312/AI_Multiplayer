@@ -49,6 +49,7 @@ Partidas para pruebas: `saves/` (`work/scripts/saves.sh list|save|load`); `safez
 - La IA del usuario es vanilla (verificado). **Solo `BSP_LV426_PT01/WORLD/COMMANDS.PAK` está modificado** (comparado con la laptop, que tiene el de Steam; `TECH_COMMS` es el original). Antes de la fase 5 hay que restaurarlo o que el amigo use el mismo (NOTES, "COMMANDS.PAK: solo uno").
 
 ## Herramientas
+- **Presets de mods (2026-11-30):** `<juego>/mods/toggle-mod.sh -p multiplayer|realistic|nodie` (archivo `mods/presets`; `-pl` los lista). El coop es `mods/AI_Multiplayer/` (llama a `runtime_setup.sh`): **tras cambiar `mod/dist`, `toggle-mod.sh AI_Multiplayer actualizar`**. Detalle en `<juego>/mods/instructions.md`.
 - **Formatos del juego (2026-11-21):** `work/tools/` (ver su README). CathodeLib (submódulo) + `cathode-dump`: `work/tools/cathode-dump.sh` vuelca a `work/evidence/cathode/` el árbol de scripts de cada nivel **con el pid del mod** (verificado: 83–96 % de los pids de las trazas), la UI original (`UI.PAK`) y los BML de dificultad. JPEXS FFDec en `~/tools/ffdec-26.5.0` (`work/tools/get-ffdec.sh`) para el ActionScript de los `.GFX`. Requiere `dotnet-sdk`.
 - Ghidra 12.1.2 en `/opt/ghidra`, mingw-w64-gcc 16.2.0, Node 24.22.1 portable en `~/tools/node-v24.22.1-linux-x64` (para REA), REA 6.8.0 compilado en `/home/juano/Documents/clones/rea`.
 - **Proyecto de Ghidra persistente ya analizado:** `game/ghidra/AI_Multiplayer.gpr` (no se commitea). Con REA en modo proyecto cada consulta tarda ~10 s.
