@@ -82,6 +82,13 @@ static uint32_t __attribute__((cdecl)) fake_spawnchar(uint32_t self, const uint8
         putp(c, CHR_CTRL, ctrl);
         append(CM_PLAYERS, CM_NPLAYERS, c);
     } else {
+        /* cuerpo de un NPC vivo: esqueleto (Character+0x600 -> +0x1C -> +0x60) y salud (+0x33C); sin esto es un cadáver */
+        uint8_t *so = obj(0x40), *sk = obj(0x80);
+        uint16_t hp = 100;
+        putp(c, CHR_SKEL_OWNER, so);
+        putp(so, SKEL_OWNER_SKEL, sk);
+        strcpy((char *)sk + SKEL_NAME, "MALE");
+        memcpy(c + CHR_HEALTH, &hp, 2);
         append(CM_NPCS, CM_NNPCS, c);
     }
     return (uint32_t)(uintptr_t)c;
@@ -469,14 +476,20 @@ int main(void)
               "invencibilidad como estaba antes del mod (+0x2e8 %02x, +0x2ea %02x)", npc[CHR_INVINCIBLE], npc[CHR_PLAYER_ONLY_DAMAGE]);
         CHECK(ghost_avatar() == 0, "sin avatar (el único NPC del tipo es de la historia): 0x%08x", ghost_avatar());
         CHECK(ghost_switch_filter(actrl, (uint32_t)(uintptr_t)other) == 1, "el filtro ya no lo toca");
+        make_req(r, 4, 6, "\x41\xb2\x60\xb3\x7e\x03\xa5\xdc", 32.0f); /* un cadáver del mismo tipo (crowbar_corpse) */
+        ((AuthFn)(void *)(img + AIMP_RVA_SPAWN_AUTH))(g_this, NULL, r, 0);
+        ((ScFn)(void *)(img + AIMP_RVA_SPAWN_CHAR))(g_sc_this, NULL, r);
+        uint8_t *corpse = (uint8_t *)(uintptr_t)get32(g_narr, 4);
+        put32(corpse, CHR_SKEL_OWNER, 0);
+        memset(corpse + CHR_HEALTH, 0, 2);
         make_req(r, 3, 6, "\x5a\x11\x60\xb3\x7e\x03\xa5\xdc", 35.0f); /* otro civil del mismo tipo */
         ((AuthFn)(void *)(img + AIMP_RVA_SPAWN_AUTH))(g_this, NULL, r, 0);
         ((ScFn)(void *)(img + AIMP_RVA_SPAWN_CHAR))(g_sc_this, NULL, r);
-        uint8_t *npc2 = (uint8_t *)(uintptr_t)get32(g_narr, 4);
+        uint8_t *npc2 = (uint8_t *)(uintptr_t)get32(g_narr, 8);
         CHECK(npc2 && npc2 != npc, "apareció otro NPC de tipo 6 (0x%08x)", (uint32_t)(uintptr_t)npc2);
         for (int i = 0; i < 120; i++, now += step)
             ghost_frame(now, &net, 16);
-        CHECK(ghost_avatar() == (uint32_t)(uintptr_t)npc2, "el avatar pasa al otro, no al soltado (0x%08x)", ghost_avatar());
+        CHECK(ghost_avatar() == (uint32_t)(uintptr_t)npc2, "el avatar pasa al otro civil, ni al soltado ni al cadáver (0x%08x)", ghost_avatar());
         CHECK(ghost_switch_filter((uint32_t)(uintptr_t)npc2 + CHR_SCRIPTCTRL, (uint32_t)(uintptr_t)other) == 1 && ghost_avatar() != 0,
               "un comando de script sobre el nuevo avatar también pasa (se suelta en el próximo frame)");
     }
@@ -515,6 +528,7 @@ int main(void)
     expect(log, "(GOTO, 0x", 1);
     expect(log, "soltado: invencibilidad como estaba (+0x2e8 08 -> 00, +0x2ea 08 -> 00)", 1);
     expect(log, "los que había los usa la historia", 1);
+    expect(log, "descartados por no tener esqueleto o salud (cadáveres)", 1);
     expect(log, "AIMP_GHOST_SCRIPT_RELEASE=1: si un script del nivel le da un comando al avatar", 1);
     expect(log, "bloqueo de los comandos de la IA 1; motivación cinemática 1", 1);
     expect(log, "hook ConditionHasMotivation (FUN_006d3630): instalado", 1);

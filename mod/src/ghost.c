@@ -890,20 +890,39 @@ static int fs_try(int64_t now)
 }
 
 static int was_released(uint32_t p);
+/* ¿Sirve de avatar? (2026-11-30, aeropuerto con el amigo: al soltar a una civil por un script, el avatar nuevo fue
+ * "crowbar_corpse", el cadáver de la palanca, con el esqueleto ilegible ("[0]=?" en la lista), y al darle MOVE_TOWARDS
+ * el juego se cayó: escritura en 0x00000190 en AI.exe+0x286604.) Solo los que tienen esqueleto y salud (u16 en
+ * Character+0x33C, death.c) y no se soltaron por un script. */
+static int npc_usable(uint32_t chr, char *sk, size_t cap)
+{
+    uint16_t hp = 0;
+    sk[0] = 0;
+    if (!chr || was_released(chr) || !chr_skeleton(chr, sk, cap))
+        return 0;
+    return mem_read(chr + CHR_HEALTH, &hp, 2) && hp > 0;
+}
+
 static void pick_npc(const Chars *c, int64_t now)
 {
     if (g_fs_until && now < g_fs_until)
         return;
-    uint32_t best = 0, best_i = 0, fem = 0, fem_i = 0, n = 0;
+    uint32_t best = 0, best_i = 0, fem = 0, fem_i = 0, n = 0, nskip = 0;
     char sk[24], all[160];
     all[0] = 0;
     /* El primer tipo de la lista que tenga algún NPC en el nivel; entre esos, como antes (la primera, o una mujer). */
     int rank = -1;
     for (uint32_t i = 0; i < c->nnpc; i++) {
         uint32_t def = 0, type = 0;
-        if (c->npc[i] && !was_released(c->npc[i]) && mem_u32(c->npc[i] + CHR_DEF, &def) && def && mem_u32(def + DEF_TYPE, &type))
+        int ok = npc_usable(c->npc[i], sk, sizeof sk);
+        if (c->npc[i] && mem_u32(c->npc[i] + CHR_DEF, &def) && def && mem_u32(def + DEF_TYPE, &type))
             for (int k = 0; k < g_n_npc_types && (rank < 0 || k < rank); k++)
                 if ((int)type == g_npc_types[k]) {
+                    if (!ok) {
+                        if (!was_released(c->npc[i]))
+                            nskip++;
+                        break;
+                    }
                     rank = k;
                     break;
                 }
@@ -911,7 +930,7 @@ static void pick_npc(const Chars *c, int64_t now)
     int want_type = rank >= 0 ? g_npc_types[rank] : -1;
     for (uint32_t i = 0; i < c->nnpc; i++) {
         uint32_t def = 0, type = 0;
-        if (rank >= 0 && c->npc[i] && !was_released(c->npc[i]) && mem_u32(c->npc[i] + CHR_DEF, &def) && def && mem_u32(def + DEF_TYPE, &type) &&
+        if (rank >= 0 && npc_usable(c->npc[i], sk, sizeof sk) && mem_u32(c->npc[i] + CHR_DEF, &def) && def && mem_u32(def + DEF_TYPE, &type) &&
             (int)type == want_type) {
             if (!best) {
                 best = c->npc[i];
@@ -939,8 +958,9 @@ static void pick_npc(const Chars *c, int64_t now)
         best_i = fem_i;
     }
     if (best && !g_skel_logged) {
-        log_printf("GHOST: candidatos de tipo %d (de %s) por esqueleto: %s; se elige NPCs[%u]%s", want_type, g_npc_types_s, all, best_i,
-                   fem && g_prefer_female ? " (mujer)" : g_prefer_female ? " (no hay mujeres)" : "");
+        log_printf("GHOST: candidatos de tipo %d (de %s) por esqueleto: %s; se elige NPCs[%u]%s%s", want_type, g_npc_types_s, all, best_i,
+                   fem && g_prefer_female ? " (mujer)" : g_prefer_female ? " (no hay mujeres)" : "",
+                   nskip ? "; descartados por no tener esqueleto o salud (cadáveres)" : "");
         g_skel_logged = 1;
     }
     if (!best) {

@@ -76,7 +76,7 @@ static uint32_t __attribute__((cdecl)) fake_spawnchar(uint32_t self, const uint8
     if ((uintptr_t)req & 15) /* el handler de sesión 0x2E lo pasa alineado a 16 */
         g_misaligned++;
     memcpy(g_last_sc_req, req, SPAWN_REQ_SIZE);
-    uint8_t *c = obj(0x400), *d = obj(0x40);
+    uint8_t *c = obj(0x800), *d = obj(0x40);
     put32(c, 0, (uint32_t)g_aimp_exe + AIMP_RVA_VT_CHARACTER);
     memcpy(c + CHR_ID, req + SREQ_ID, 8);
     memcpy(c + CHR_POS, req + SREQ_POS, 12);
@@ -93,6 +93,13 @@ static uint32_t __attribute__((cdecl)) fake_spawnchar(uint32_t self, const uint8
         putp(c, CHR_CTRL, ctrl);
         append(CM_PLAYERS, CM_NPLAYERS, c);
     } else {
+        /* cuerpo de un NPC vivo: esqueleto (Character+0x600 -> +0x1C -> +0x60) y salud (+0x33C); sin esto es un cadáver */
+        uint8_t *so = obj(0x40), *sk = obj(0x80);
+        uint16_t hp = 100;
+        putp(c, CHR_SKEL_OWNER, so);
+        putp(so, SKEL_OWNER_SKEL, sk);
+        strcpy((char *)sk + SKEL_NAME, "MALE");
+        memcpy(c + CHR_HEALTH, &hp, 2);
         append(CM_NPCS, CM_NNPCS, c);
     }
     return (uint32_t)(uintptr_t)c;

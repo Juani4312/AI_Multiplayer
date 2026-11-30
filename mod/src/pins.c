@@ -54,7 +54,11 @@
  * del pool de ítems del nivel (AllocateGCItemsFromPool_1, id c30b5218, on_success de4f553f / on_failure 7c9ec1c7), y
  * cada máquina tiene su pool: el primero que la abre la sortea y en la otra máquina la caja queda saqueada
  * (UI_Container_1, id e10e7b26, emptied 5d29c014: se cierra y se oculta el "usar").
- * AIMP_SYNC_PINS_ZONES=1 (por defecto; 2026-11-30, pedido del usuario: "si están vivos varios, deben estar todos; si hay
+ * AIMP_SYNC_PINS_ZONES=1 (por defecto desde el 2026-11-30 a la noche, pedido del usuario después de jugar el aeropuerto:
+ * "mejor que el primero que llegue o interactúe con algo lo triggeree"): la zona la dispara en las dos máquinas el
+ * primero que entra (host o cliente) y sale cuando no queda adentro nadie que cuente. El cliente igual bloquea su
+ * disparo natural y se lo avisa al host, que es el que dispara (así nunca se dispara dos veces).
+ * AIMP_SYNC_PINS_ZONES=2 (el pedido anterior, 2026-11-30: "si están vivos varios, deben estar todos; si hay
  * uno solo, avanza solo"): las zonas del jugador (PlayerTriggerBox 2f3efad3, on_entered af66ad73 / on_exited b357f479:
  * diálogos, terminales de misión como la del Torrens, cinemáticas) se disparan cuando pasaron por ellas todos los
  * jugadores que cuentan: con jugador en el mismo nivel, datos frescos y no caídos (death.c). El que entra queda anotado
@@ -88,7 +92,10 @@ typedef struct {
     uint32_t t_first; /* GetTickCount del primer disparo */
     uint32_t hsnap[H_SIZE / 4];
     uint32_t msnap[MSG_SIZE / 4];
-    uint8_t have_snap;
+    uint8_t have_snap, snap_tries;
+    /* Identidad cacheada (rendimiento): válida mientras *ctx siga siendo id_h */
+    uint8_t have_id;
+    uint32_t id_h, id_hout, idx_raw;
 } PKey;
 
 typedef void(__attribute__((fastcall)) * FireFn)(void *self, void *edx, void *ctx, const uint32_t *pin, void *msg,
@@ -227,6 +234,10 @@ typedef struct {
 static Zone g_zone[ZONE_SLOTS];
 static uint32_t g_nzone, g_zone_full, g_zone_lines;
 static int g_zones_on = 1;
+/* AIMP_SYNC_PINS_ZONES: 1 = la dispara el primero que entra (por defecto desde el 2026-11-30, pedido del usuario: "mejor
+ * que el primero que llegue o interactúe con algo lo triggeree": un NPC del aeropuerto no salía corriendo hasta que
+ * llegaban los dos), 2 = cuando pasaron todos los que cuentan, 0 = solo el host (lo de antes). */
+static int g_zone_mode = 1;
 static int g_z_cl = -1, g_z_cr = -1; /* último "cuenta el host" / "cuenta el compañero" (host) */
 static ZoneChg g_zq[OUT_MAX];        /* cambios de presencia del host, para el thread principal (g_out_cs) */
 static uint32_t g_nzq, g_zq_drop;
@@ -266,6 +277,13 @@ static void zones_reset(void)
     LeaveCriticalSection(&g_out_cs);
 }
 
+void pins_test_zone_mode(int mode)
+{
+    g_zone_mode = mode;
+    g_zones_on = mode != 0;
+    zones_reset();
+}
+
 /* El compañero está en este nivel, con jugador y con datos de hace menos de 3 s (cualquier thread). */
 static int zone_partner_here(void)
 {
@@ -297,25 +315,28 @@ static void zone_apply(Zone *z, int in, const char *why)
     LeaveCriticalSection(&g_out_cs);
     if (g_zone_lines < 3000) {
         g_zone_lines++;
-        log_printf("ZONA pid %08x: %s en las dos máquinas (%s; host %s, cliente %s)", z->pid, in ? "ENTRARON" : "SALIERON", why,
+        log_printf("ZONA pid %08x: %s en las dos máquinas (%s; host %s, cliente %s)", z->pid,
+                   in ? (g_zone_mode == 2 ? "ENTRARON" : "ENTRÓ EL PRIMERO") : "SALIERON", why,
                    zone_where(z->in_local, z->seen_local), zone_where(z->in_remote, z->seen_remote));
     }
 }
 
-/* Host, thread principal: la zona entra cuando pasaron todos los que cuentan y sale cuando no queda ninguno adentro. */
+/* Host, thread principal: la zona entra cuando entra el primero (AIMP_SYNC_PINS_ZONES=1) o cuando pasaron todos los que
+ * cuentan (=2), y sale cuando no queda ninguno de los que cuentan adentro. */
 static void zone_eval(Zone *z, const char *why)
 {
     int cl = !death_is_downed(), cr = zone_partner_counts();
     if (!cl && !cr)
         return; /* nadie cuenta (caídos los dos): no cambia */
-    int want = z->fired ? (cl && z->in_local) || (cr && z->in_remote) : (!cl || z->seen_local) && (!cr || z->seen_remote);
+    int anyone = (cl && z->in_local) || (cr && z->in_remote);
+    int want = z->fired || g_zone_mode != 2 ? anyone : (!cl || z->seen_local) && (!cr || z->seen_remote);
     if (want != (int)z->fired) {
         zone_apply(z, want, why);
         return;
     }
     if (g_zone_lines >= 3000)
         return;
-    if (!want && (z->seen_local || z->seen_remote)) {
+    if (!want && g_zone_mode == 2 && (z->seen_local || z->seen_remote)) {
         g_n_zone_wait++;
         g_zone_lines++;
         log_printf("ZONA pid %08x: espera a todos (%s; host %s%s, cliente %s%s)", z->pid, why, zone_where(z->in_local, z->seen_local),
@@ -604,29 +625,48 @@ static int msg_first(uint32_t type, uint32_t pin)
     return 1;
 }
 
-/* Devuelve 1 si el disparo se bloquea (cliente con AIMP_SYNC_PINS). */
+/* Devuelve 1 si el disparo se bloquea (cliente con AIMP_SYNC_PINS).
+ * Rendimiento (2026-11-30, HAB_Airport con el amigo: ~20.000 disparos/s y el juego a 40-50 fps): cada mem_read es un
+ * ReadProcessMemory, y bajo Proton 9 cuesta ~1,5 us (pasa por el wineserver); con ~25 lecturas por disparo eran 40 us
+ * (test_pins, Wine de Proton 9.0), ~800 ms por segundo. Ahora: el pin y el handle del ctx se leen directo (el motor los
+ * lee igual al entrar: FUN_008be0d0 hace *ctx y handle+0xC sin chequear), la identidad de la entidad (vtable, padre,
+ * id, tipo, pid de la ruta) se cachea por (entidad, pin) mientras el handle sea el mismo, y el mensaje se lee solo si
+ * hace falta (sincronizar, bloquear, loguear o la plantilla de los inyectados). */
 static int note(uint32_t ent, void *ctx, const uint32_t *pinp, void *msg, double delay, uint32_t flag, uint32_t ret,
                 int injected)
 {
-    uint32_t pin = 0, vt = 0, idx = 0;
-    if (!pinp || !mem_u32((uintptr_t)pinp, &pin))
+    if (!pinp)
         return 0;
-    mem_u32(ent, &vt);
-    mem_u32(ent + ENT_INDEX, &idx);
-    uint32_t h = 0, outer = outer_of(ent, ctx, &h), eid = 0, type = 0, mobj = 0, pid = 0, depth = 0;
-    if (outer) {
-        mem_u32(outer + OUT_ID, &eid);
-        mem_u32(outer + OUT_TYPE, &type);
-        pid = path_id(outer, &depth);
+    uint32_t pin = *pinp, h0 = ctx ? *(const uint32_t *)ctx : 0;
+    uint32_t vt = 0, idx = 0, h = 0, outer = 0, eid = 0, type = 0, pid = 0, depth = 0;
+    int created = 0, cached = 0;
+    EnterCriticalSection(&g_cs);
+    PKey *k = lookup(ent, pin, &created);
+    if (k && !created && k->have_id && k->id_h == h0) {
+        vt = k->vt;
+        idx = k->idx_raw;
+        h = k->id_hout;
+        outer = k->outer;
+        eid = k->eid;
+        type = k->type;
+        pid = k->pid;
+        depth = k->depth;
+        cached = 1;
+    }
+    LeaveCriticalSection(&g_cs);
+    if (!cached) {
+        mem_u32(ent, &vt);
+        mem_u32(ent + ENT_INDEX, &idx);
+        outer = outer_of(ent, ctx, &h);
+        if (outer) {
+            mem_u32(outer + OUT_ID, &eid);
+            mem_u32(outer + OUT_TYPE, &type);
+            pid = path_id(outer, &depth);
+        }
     }
     /* Checkpoint.finished_saving (vtable rva 0xE51880 o la del subobjeto 0xE514E8; ShortGuid 5bacef5d): muerte en coop */
     if (pin == 0x5BACEF5Du && vt && (vt - (uint32_t)g_aimp_exe == 0x00E51880u || vt - (uint32_t)g_aimp_exe == 0x00E514E8u))
         death_note_checkpoint();
-    if (msg)
-        mem_u32((uintptr_t)msg, &mobj);
-    uint32_t mflags = 0;
-    if (mobj)
-        mem_u32(mobj + 0x20, &mflags);
     int block = 0, send = 0, zone = 0, zpass = 0;
     if (g_sync && g_zones_on && outer && !injected && zone_is(type, pin)) {
         /* Zona del jugador: la deciden todos los vivos (zones_*). */
@@ -660,13 +700,15 @@ static int note(uint32_t ent, void *ctx, const uint32_t *pinp, void *msg, double
     }
     uint32_t frame = *(volatile uint32_t *)(g_aimp_exe + AIMP_RVA_FRAME_COUNTER);
     int other = GetCurrentThreadId() != g_aimp_main_tid;
+    uint32_t mobj = 0, mflags = 0;
+    int have_msg = 0;
     EnterCriticalSection(&g_cs);
     g_fires++;
     g_fires_period++;
     if (other)
         g_other_thread++;
-    int created;
-    PKey *k = lookup(ent, pin, &created);
+    if (k && (k->ent != ent || k->pin != pin)) /* la tabla se renovó entre las dos secciones (cambio de nivel) */
+        k = lookup(ent, pin, &created);
     if (!k) {
         g_full++;
         LeaveCriticalSection(&g_cs);
@@ -683,21 +725,45 @@ static int note(uint32_t ent, void *ctx, const uint32_t *pinp, void *msg, double
         k->pid = pid;
         k->depth = depth;
         k->h = h;
-        k->mobj = mobj;
         k->t_first = GetTickCount();
+    }
+    if (!cached) {
+        k->have_id = 1;
+        k->id_h = h0;
+        k->id_hout = h;
+        k->idx_raw = idx;
+        k->vt = vt;
+        k->outer = outer;
+        k->eid = eid;
+        k->type = type;
+        k->pid = pid;
+        k->depth = depth;
     }
     /* Plantilla (handle y mensaje) del primer disparo natural: los inyectados llevan copias del mod. */
     int snapped = 0;
-    if (!k->have_snap && !injected && h && mobj) {
-        k->h = h;
-        k->mobj = mobj;
-        k->have_snap = snapped = mem_read(h, k->hsnap, H_SIZE) && mem_read(mobj, k->msnap, MSG_SIZE);
+    if (!k->have_snap && !injected && h && msg && k->snap_tries < 3) {
+        k->snap_tries++;
+        mem_u32((uintptr_t)msg, &mobj);
+        have_msg = 1;
+        if (mobj) {
+            k->h = h;
+            k->mobj = mobj;
+            k->have_snap = snapped = mem_read(h, k->hsnap, H_SIZE) && mem_read(mobj, k->msnap, MSG_SIZE);
+        }
     }
     int win = g_win_until && (int32_t)(GetTickCount() - g_win_until) < 0 && g_win_lines < 600;
     int detail = ((int)k->total <= g_per_key && g_lines < (uint32_t)g_max_lines) || win;
     if (win)
         g_win_lines++;
     int dumpvt = created && g_per_key > 0 && vt_first(vt);
+    if (!have_msg && msg && (detail || injected || dumpvt || send || msend || zone || block)) {
+        mem_u32((uintptr_t)msg, &mobj);
+        have_msg = 1;
+    }
+    if (mobj)
+        mem_u32(mobj + 0x20, &mflags);
+    if (created)
+        k->mobj = mobj;
     int dumpmsg = snapped && g_per_key > 0 && outer && msg_first(type, pin);
     uint32_t total = k->total;
     if (detail)
@@ -728,6 +794,11 @@ static int note(uint32_t ent, void *ctx, const uint32_t *pinp, void *msg, double
         log_dump32(t, mobj, MSG_SIZE);
     }
 sync:
+    if (!have_msg && msg && (send || msend || zone || block)) { /* tabla llena: el mensaje no se leyó arriba */
+        mem_u32((uintptr_t)msg, &mobj);
+        if (mobj)
+            mem_u32(mobj + 0x20, &mflags);
+    }
     if (send || msend || zone) {
         EnterCriticalSection(&g_out_cs);
         if (send)
@@ -755,7 +826,10 @@ sync:
         if (g_sync_lines < 400) {
             g_sync_lines++;
             log_printf("PINSYNC bloqueado (%s): tipo %08x id %08x pid %08x pin %08x mfl %08x%s",
-                       g_sync == 2 ? "lo decide el host" : "zona: espera a todos los vivos", type, eid, pid, pin, mflags,
+                       g_sync == 2        ? "lo decide el host"
+                       : g_zone_mode == 2 ? "zona: espera a todos los vivos"
+                                          : "zona: el mod la dispara en las dos máquinas",
+                       type, eid, pid, pin, mflags,
                        other ? " (otro thread)" : "");
         }
     }
@@ -916,9 +990,11 @@ int pins_install_at(void *target, AimpNet *net)
                 p++;
         }
         log_printf("AIMP_SYNC_PINS_SHARED_MAP: %d pines que se mandan como el de una hermana [%s]", g_nmap, s8);
-        g_zones_on = aimp_env_int(L"AIMP_SYNC_PINS_ZONES", 1) != 0;
-        log_printf("AIMP_SYNC_PINS_ZONES=%d: %s", g_zones_on,
-                   g_zones_on ? "las zonas del jugador (PlayerTriggerBox) esperan a que pasen todos los jugadores vivos (no hace falta a la vez); con uno solo vivo, avanza solo"
+        g_zone_mode = aimp_env_int(L"AIMP_SYNC_PINS_ZONES", 1);
+        g_zones_on = g_zone_mode != 0;
+        log_printf("AIMP_SYNC_PINS_ZONES=%d: %s", g_zone_mode,
+                   g_zone_mode == 1 ? "las zonas del jugador (PlayerTriggerBox) las dispara el primero que entra, en las dos máquinas; salen cuando no queda nadie adentro"
+                   : g_zone_mode == 2 ? "las zonas del jugador (PlayerTriggerBox) esperan a que pasen todos los jugadores vivos (no hace falta a la vez); con uno solo vivo, avanza solo"
                               : "las zonas del jugador las decide solo el host");
         if (!net || !net->mode)
             log_printf("AIMP_SYNC_PINS=1 sin red (AIMP_NET): no se sincroniza nada");

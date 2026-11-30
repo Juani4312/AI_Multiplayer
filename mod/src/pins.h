@@ -44,5 +44,7 @@ uint32_t pins_lookup_outer(uint32_t pid, int rebuild);
 int pins_install_at(void *target, AimpNet *net);
 /* Para tests: cambiar de rol (1 host, 2 cliente) sin reinstalar. */
 void pins_test_role(int role);
+/* Solo para tests: AIMP_SYNC_PINS_ZONES (0 = solo el host, 1 = el primero, 2 = todos); vacía la tabla de zonas. */
+void pins_test_zone_mode(int mode);
 
 #endif
