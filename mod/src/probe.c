@@ -6,6 +6,7 @@
  * vuelca las estructuras en crudo para validar offsets.
  */
 #include "probe.h"
+#include "pause.h"
 #include "game.h"
 #include "log.h"
 #include "autopad.h"
@@ -637,6 +638,7 @@ void probe_after_run(uintptr_t mm_this, uint32_t ret, int64_t run_ticks, int64_t
     ctrl_frame(now, g_freq); /* AIMP_TRACE_CTRL (solo mira) */
     memsrv_frame(now, g_freq); /* AIMP_MEMSRV_FILE (solo lee) */
     death_frame(now, g_freq, g_cur.pl && g_cur.pl_ok ? g_cur.pl : 0); /* AIMP_COOP_DOWNED */
+    pause_frame(now, g_freq, g_cur.pl && g_cur.pl_ok ? g_cur.pl : 0); /* AIMP_COOP_PAUSE: pausa compartida */
     ui_frame(g_cur.pl && g_cur.pl_ok); /* avisos en pantalla (ui_message) */
     inv_frame(now, g_freq, g_cur.pl && g_cur.pl_ok ? g_cur.pl : 0, g_cur.level_cur); /* AIMP_TRACE_INV / AIMP_SYNC_INV */
     session_frame(now, g_freq, g_cur.pl && g_cur.pl_ok ? g_cur.pl : 0, g_cur.level_cur); /* huella de la partida */

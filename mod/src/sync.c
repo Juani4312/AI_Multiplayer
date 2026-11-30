@@ -27,6 +27,7 @@
 #include "savesync.h"
 #include "inv.h"
 #include "sync.h"
+#include "pause.h"
 #include "game.h"
 #include "ghost.h"
 #include "hook.h"
@@ -351,6 +352,10 @@ void sync_frame(AimpNet *net, uint32_t level)
         }
         if (e.kind == AIMP_EVT_WEAPON) { /* armas de a una (weapons.c) */
             weapons_remote_event(&e);
+            continue;
+        }
+        if (e.kind == AIMP_EVT_PAUSE) { /* pausa compartida (pause.c) */
+            pause_remote_event(&e);
             continue;
         }
         if (e.kind == AIMP_EVT_COOP) { /* muerte en coop (death.c) */

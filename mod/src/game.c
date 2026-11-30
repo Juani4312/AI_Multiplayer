@@ -1,5 +1,6 @@
 /* Verificación de la build y hook del loop principal. */
 #include "game.h"
+#include "pause.h"
 #include "crash.h"
 #include "ghost.h"
 #include "sync.h"
@@ -116,6 +117,7 @@ int game_init(void)
     inv_install(probe_net()); /* opcional: AIMP_TRACE_INV=1 / AIMP_SYNC_INV=1 (inventario compartido) */
     ctrl_install(); /* opcional: AIMP_TRACE_CTRL=1 / AIMP_TRACE_CMD=1 (solo miran) */
     death_install(probe_net()); /* opcional: AIMP_COOP_DOWNED=1 (muerte en coop) / AIMP_TRACE_UI=1 */
+    pause_install(probe_net()); /* AIMP_COOP_PAUSE=1 (por defecto con red): pausa compartida */
     memsrv_install(); /* opcional: AIMP_MEMSRV_FILE (lector de memoria para investigar) */
     autopad_install(); /* opcional: AIMP_AUTOPAD=guion (pruebas sin nadie al teclado) */
     loot_install(); /* botín de las cajas: multiplicador (menú Coop) y traza AIMP_TRACE_LOOT */

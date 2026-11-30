@@ -31,6 +31,7 @@
 #define AIMP_EVT_SESSION 10 /* huella de la partida cargada (session.c): SessionEvt de session.h */
 #define AIMP_EVT_OPTIONS 11 /* opciones del coop que decide el host (diff.c): OptionsEvt de diff.h */
 #define AIMP_EVT_ZONE 12   /* el cliente entró o salió de una zona del jugador (pins.c): pid | pin | tipo | id | flags (5 x u32) */
+#define AIMP_EVT_PAUSE 13  /* pausa compartida (pause.c): PauseEvt de pause.h */
 #define AIMP_EVT_DATA 112
 #define AIMP_EVT_QUEUE 16
 #define AIMP_EVT_REPEAT 3

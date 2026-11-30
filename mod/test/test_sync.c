@@ -13,6 +13,7 @@
 #include "diff.h"
 #include "loot.h"
 #include "death.h"
+#include "pause.h"
 
 HMODULE g_aimp_self;
 uintptr_t g_aimp_exe;
@@ -374,6 +375,82 @@ int main(void)
     CHECK(esp0 == esp1 && ra == 0x14 && rs == 0x14 && g_ha == 1 && g_hs == 1, "los dos handlers corrieron y devolvieron 0x14");
     net_close(&cli);
     net_close(&host);
+    printf("[pausa compartida: si uno pone pausa, el otro también]\n");
+    {
+        /* Corrida 190: *[0x016F194C] +0 = palabra de pausa (0x401 en pausa), +0xD = pedidos (1 pausa, 2 reanuda). */
+        uint8_t *ps = obj(0x20);
+        putp(img, 0x012F194C, ps);
+        AimpNet pn;
+        memset(&pn, 0, sizeof pn);
+        pn.mode = 1;
+        pn.have_peer = 1;
+        pn.have_remote = 1;
+        LARGE_INTEGER t;
+        QueryPerformanceCounter(&t);
+        int64_t fq = f.QuadPart, tn = t.QuadPart;
+        pn.remote_at = tn;
+        pause_install(&pn);
+        uint32_t plv = (uint32_t)(uintptr_t)pl;
+        int npause = 0, last = -1;
+#define PAUSE_SENT()                                                                                  \
+    do {                                                                                              \
+        npause = 0;                                                                                   \
+        for (int i = 0; i < AIMP_EVT_QUEUE; i++)                                                      \
+            if (pn.out_left[i] && pn.out[i].kind == AIMP_EVT_PAUSE) {                                 \
+                npause++;                                                                             \
+                last = (int)pn.out[i].data[0];                                                        \
+            }                                                                                         \
+        memset(pn.out_left, 0, sizeof pn.out_left);                                                   \
+    } while (0)
+        pause_frame(tn, fq, plv);
+        PAUSE_SENT();
+        CHECK(npause == 1 && last == 0, "primer frame: avisa que no está en pausa");
+        put32(ps, 0, 0x401); /* el jugador abre el menú de pausa */
+        pause_frame(tn, fq, plv);
+        PAUSE_SENT();
+        CHECK(npause == 1 && last == 1 && ps[0x0D] == 0, "pausa local: se le avisa al compañero (y no se pide nada)");
+        put32(ps, 0, 0);
+        pause_frame(tn, fq, plv);
+        PAUSE_SENT();
+        CHECK(npause == 1 && last == 0, "sale del menú: avisa que volvió");
+        AimpEvt pe;
+        memset(&pe, 0, sizeof pe);
+        pe.kind = AIMP_EVT_PAUSE;
+        pe.size = 4;
+        pe.data[0] = 1;
+        pause_remote_event(&pe);
+        pause_frame(tn, fq, plv);
+        PAUSE_SENT();
+        CHECK(ps[0x0D] == 1 && pause_by_partner() && npause == 0, "el compañero pone pausa: se pide la pausa (+0xD = 1) y no se avisa como propia");
+        ps[0x0D] = 0;
+        put32(ps, 0, 0x401); /* el juego atendió el pedido */
+        pause_frame(tn, fq, plv);
+        PAUSE_SENT();
+        CHECK(npause == 0 && ps[0x0D] == 0, "la pausa que puso el mod no se manda como del jugador");
+        put32(ps, 0, 0); /* el jugador sale con el menú mientras el compañero sigue en pausa */
+        pause_frame(tn, fq, plv);
+        CHECK(ps[0x0D] == 1, "el compañero sigue en pausa: se vuelve a pedir");
+        ps[0x0D] = 0;
+        put32(ps, 0, 0x401);
+        pe.data[0] = 0;
+        pause_remote_event(&pe);
+        pause_frame(tn, fq, plv);
+        CHECK(ps[0x0D] == 2 && !pause_by_partner(), "el compañero vuelve: se reanuda (+0xD = 2)");
+        ps[0x0D] = 0;
+        put32(ps, 0, 0);
+        pe.data[0] = 1;
+        pause_remote_event(&pe);
+        pn.remote_at = tn - 4 * fq; /* sin datos del compañero hace 4 s */
+        pause_frame(tn, fq, plv);
+        CHECK(ps[0x0D] == 0 && !pause_by_partner(), "sin datos frescos del compañero no se pausa");
+        pn.remote_at = tn;
+        pause_frame(tn, fq, 0);
+        CHECK(ps[0x0D] == 0, "fuera de un nivel no se pausa");
+        pe.data[0] = 0;
+        pause_remote_event(&pe);
+#undef PAUSE_SENT
+    }
+
     log_close();
 
     char *log = read_log();
@@ -396,6 +473,10 @@ int main(void)
     expect(log, "todavía no está asignado: el evento 9 queda pendiente", 1);
     expect(log, "SYNC handler A del uso 1: ctx 0x", 1);
     expect(log, "SYNC handler de sesión del uso 1: ctx 0x", 1);
+    expect(log, "PAUSA: pausa compartida (AIMP_COOP_PAUSE=1)", 1);
+    expect(log, "PAUSA: el compañero puso pausa", 1);
+    expect(log, "PAUSA: el compañero sigue en pausa: se vuelve a pausar (pedido +0xD |= 1)", 1);
+    expect(log, "PAUSA: el compañero volvió: se reanuda (pedido +0xD |= 2)", 1);
     printf("%s (%d fallas)\n", g_fail ? "TEST_SYNC CON FALLAS" : "TEST_SYNC OK", g_fail);
     return g_fail ? 1 : 0;
 }
