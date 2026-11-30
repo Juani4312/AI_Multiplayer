@@ -166,6 +166,7 @@ Las variables se pueden poner también en un archivo `aimp.cfg` (líneas `AIMP_X
 | `AIMP_GHOST_WALK_CINEMATIC` | 1 | fuerza la motivación CINEMATIC del avatar (hook de `FUN_006d3630`): sin eso su árbol no ejecuta comandos de script |
 | `AIMP_GHOST_WALK_BLOCK` | 1 | filtra los `SwitchCommand` sobre el controlador del avatar (pasan el `MOVE_TOWARDS` del mod y el cambio a ninguno; lo demás, según `AIMP_GHOST_SCRIPT_RELEASE`) |
 | (avatar) | | solo sirven de avatar los NPC con esqueleto legible y salud > 0 (un cadáver con guion, `crowbar_corpse` del aeropuerto, hizo caer el juego al darle una orden) |
+| `AIMP_GHOST_OWN` | 1 | **avatar propio** (modo 3): el avatar es un NPC nuevo, clon del pedido de spawn de un civil cargado y vivo de `AIMP_GHOST_NPC_TYPE` (mujer si hay), que ningún script maneja; no se pisa con la historia. Se crea cuando el compañero está en el mismo nivel; si se va, queda oculto y quieto. Usa una clave libre del mapa de personajes del juego (36 lugares) y solo si quedan `AIMP_GHOST_OWN_RESERVE` (8) libres. Si no se puede, un NPC del nivel como antes. 0 = siempre un NPC del nivel (corridas 193–194) |
 | `AIMP_GHOST_SCRIPT_RELEASE` | 1 | si un script del nivel le da un comando al avatar (en el controlador de scripts), el comando pasa y el mod suelta ese NPC: vuelve a ser visible, con la invencibilidad que tenía, no se lo vuelve a elegir en el nivel y se busca otro. La historia manda (Torrens: el avatar era Taylor y el briefing de Verlaine no arrancaba). 0 = bloquearlos (lo de antes) |
 | `AIMP_TRACE_CTRL` | 0 | 1 = vuelca el controlador de jugador del jugador 0 (`Character+0x31C`, 0x4C bytes) y su acción principal cada vez que cambian (líneas `CTRL`, como mucho cada `AIMP_TRACE_CTRL_MS` = 100 ms, hasta `AIMP_TRACE_CTRL_MAX` = 600 líneas). Solo mira (hallazgo 19) |
 | `AIMP_TRACE_CMD` | 0 | 1 = loguea los `SwitchCommand` de los personajes (líneas `CMD`: controlador de comandos, tipo y dueño). Solo mira (hallazgo 19) |
@@ -186,7 +187,7 @@ Prueba sin un segundo juego: `python3 -I work/scripts/aimp_peer.py --join 127.0.
 ## Fase 4 (experimental): avatar del otro jugador
 
 `AIMP_GHOST=3` (`src/ghost.c`, hallazgo 12; el modo recomendado):
-1. `AIMP_GHOST_DELAY_MS` (8000) después de que aparece el jugador local, elige un NPC del nivel de tipo `AIMP_GHOST_NPC_TYPE` (lista en orden de preferencia, por defecto `6,3`: el civil "INNOCENT" y, si no hay, el "CIVILIAN" de tipo 3, como los tripulantes del Torrens).
+1. `AIMP_GHOST_DELAY_MS` (8000) después de que aparece el jugador local, elige un NPC del nivel de tipo `AIMP_GHOST_NPC_TYPE` (lista en orden de preferencia, por defecto `6,3`: el civil "INNOCENT" y, si no hay, el "CIVILIAN" de tipo 3, como los tripulantes del Torrens). Con `AIMP_GHOST_OWN=1` (por defecto) no toma uno del nivel: cuando el compañero llega al nivel, crea uno propio clonando el pedido de spawn de uno de esos civiles (ver la tabla de parámetros).
 2. En cada frame lo teletransporta (`FUN_007c6330`):
    - si hay red y están en el mismo nivel, a la posición y el yaw del otro jugador;
    - si no, a 1,5 m en x del jugador local.

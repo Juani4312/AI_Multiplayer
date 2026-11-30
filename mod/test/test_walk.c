@@ -270,6 +270,7 @@ int main(void)
     setvbuf(stdout, NULL, _IONBF, 0);
     g_aimp_main_tid = GetCurrentThreadId();
     SetEnvironmentVariableW(L"AIMP_GHOST", L"3");
+    SetEnvironmentVariableW(L"AIMP_GHOST_OWN", L"0"); /* NPC del nivel (el avatar propio tiene su test: test_own) */
     SetEnvironmentVariableW(L"AIMP_GHOST_DELAY_MS", L"100");
     SetEnvironmentVariableW(L"AIMP_GHOST_WALK", L"1");
     log_open();

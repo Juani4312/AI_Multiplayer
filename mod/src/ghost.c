@@ -100,7 +100,10 @@ static int g_from_type;
  * de AIMP_GHOST_NPC_TYPE (mujer si hay), recién cuando el compañero está en el mismo nivel; si se va, el clon se oculta
  * (NPC_SetInvisible) y queda quieto. Cada clon ocupa un lugar del mapa de claves de personajes (36, sin chequeo en el
  * juego): solo se clona si después quedan AIMP_GHOST_OWN_RESERVE (8) libres para los NPC del nivel, con la menor clave
- * libre desde 0x40. Si no se puede (sin pedido, sin lugar, no aparece en 5 s), se usa un NPC del nivel como antes. */
+ * libre desde 0x40. Si no se puede (sin pedido, sin lugar, no aparece en 5 s), se usa un NPC del nivel como antes.
+ * Corrida 194 (aeropuerto, peer): clon de scared_civvie_03 (FEMALENPC), camina con el títere, oculto sin compañero y
+ * visible al volver; al salir al menú el juego libera todas las claves (FUN_007d0860 por personaje: mapa en 0) y al
+ * volver se recrea con la misma clave. Por defecto desde entonces; 0 = un NPC del nivel (lo de antes). */
 enum { OWN_IDLE, OWN_WAIT, OWN_ACTIVE, OWN_FAILED };
 static int g_own, g_own_reserve = 8, g_own_state, g_own_made, g_own_away, g_own_logged;
 static uint32_t g_own_player, g_own_chr;
@@ -646,7 +649,7 @@ int ghost_install(void)
      * AIMP_GHOST_NOAUTH=0/1 lo fuerza. */
     g_noauth = aimp_env_int(L"AIMP_GHOST_NOAUTH", g_mode == 3 && !g_walk);
     g_invincible = aimp_env_int(L"AIMP_GHOST_INVINCIBLE", 1);
-    g_own = g_mode == 3 ? aimp_env_int(L"AIMP_GHOST_OWN", 0) : 0;
+    g_own = g_mode == 3 ? aimp_env_int(L"AIMP_GHOST_OWN", 1) : 0; /* 1 por defecto desde la corrida 194 */
     g_own_reserve = aimp_env_int(L"AIMP_GHOST_OWN_RESERVE", 8);
     if (g_own) {
         if (!g_set_invisible) {
@@ -1116,13 +1119,13 @@ static void do_spawn_auth(const Chars *c, int64_t now)
      * con el id de +0x48 (la del jugador 0): el clon se llevó la cámara y el input. AIMP_GHOST_CLONE_UNBIND=1
      * (por defecto) pone +0x4C = 0: personaje sin plaza de jugador. */
     /* Corrida 41: sin plaza (+0x4C = 0) el clon THE_PLAYER queda como NPC y el juego se cae (árbol de IA, lectura
-     * en 0x10). Plazas de jugador: **(SpawnCharacter.this + 0x34): +0xAC0 arreglo de entradas de 0x158 bytes,
+     * en 0x10). Plazas de jugador: **(SpawnCharacter.this + 0x30) (corrida 193: con +0x34 salía basura; asm de FUN_007d3b50): +0xAC0 arreglo de entradas de 0x158 bytes,
      * +0xAC4 cantidad; por entrada +0xF4 id, +0xC8 flags (bit 1: remota, FUN_007a37e0 no le conecta input ni
      * cámara), +0xD0 personaje. Se loguean y el clon va a una plaza libre (sin personaje) o, si no hay, a un id
      * que no existe (AIMP_GHOST_CLONE_PLAYER_ID lo fuerza). UNBIND=1 vuelve a lo de la corrida 41. */
     {
         uint32_t m = 0, base = 0, arr = 0, cnt = 0, free_id = 0xFFFFFFFFu;
-        if (mem_u32(g_sc_this + 0x34, &m) && m && mem_u32(m, &base) && base && mem_u32(base + 0xAC0, &arr) && mem_u32(base + 0xAC4, &cnt)) {
+        if (mem_u32(g_sc_this + 0x30, &m) && m && mem_u32(m, &base) && base && mem_u32(base + 0xAC0, &arr) && mem_u32(base + 0xAC4, &cnt)) {
             log_printf("GHOST: plazas de jugador: %u (arreglo 0x%08x)", cnt, arr);
             for (uint32_t i = 0; i < cnt && i < 8; i++) {
                 uint32_t e = arr + i * 0x158, id = 0, fl = 0, ch = 0;

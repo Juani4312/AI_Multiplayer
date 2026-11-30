@@ -1379,3 +1379,13 @@ Pedido del usuario: "investigar lo de los modelos 3D para tener uno fijo en el j
 - el clon pasa por la caminata y el títere como cualquier avatar (invencible, `MOVE_TOWARDS`, poses);
 - si el compañero se va del nivel o deja de mandar datos: oculto (`NPC_SetInvisible`) y quieto; al volver, visible y desde cero;
 - si no se puede (sin pedido, sin lugar, no aparece en 5 s, o lo toma un script): un NPC del nivel como antes.
+
+## 2026-11-30 (13:50) — Avatar propio en el juego (corrida 194, DLL `89cfdd1b`)
+
+- Cfg de host de `mod/dist` + `AIMP_GHOST_OWN=1`, partida del aeropuerto, juego en el ws 10. Sin compañero: `GHOST: avatar propio: se crea cuando el compañero esté en este nivel` y ningún NPC del nivel se tocó.
+- Con el peer (`--replay 0.2 --offset=-2.17,0,-1.25`) a los 410,36 s: `se clona el pedido de NPCs[4] "scared_civvie_03" (tipo 6, FEMALENPC) con la clave 64 (antes 3; mapa: 6 de 36 [1,2,3,4,5,6])`; `SpawnCharacter` a los 410,40 s y `apareció el avatar propio: NPCs[5] "Character: 6"` a los 410,41 s; invencible. Se ve (la mujer del centro en `tmp/screenshots/20261130-194-propio.png`; la original, a la izquierda).
+- Camina con el títere: la jugadora retrocede 4 s y el avatar va a 1,33 m/s (el otro 1,41), girado hacia donde va (`20261130-194-camina.png`, de frente a la cámara).
+- Peer cortado: a los ~3 s `oculto: el compañero no está en el nivel (NPC_SetInvisible, +0x2D9 = 1)` y quieto; peer de vuelta: `visible` y `volvió el compañero` (`20261130-194-oculto-visible.png`: arriba sin ella, abajo de vuelta).
+- **Salir al menú y continuar:** en el menú el mapa de claves de la interfaz tiene **cantidad 0** (memsrv): el juego libera todos los personajes con `FUN_007d0860(clave)` (decompilado: suelta el personaje del bloque `+0x160`, el recurso `+0x164`, `FUN_007b1b50` saca la clave del mapa y devuelve el índice al final, y reinicia el bloque). Al volver: claves 7–12 para los del nivel y el clon otra vez con la **64** (`Character: 13`). Sin excepciones; 75 fps (vsync).
+- El constructor del arreglo de bloques (`0x7cbee0`) arma 36 (`push 0x24`, `push 0x1d0`), pone la cantidad en 0 y llena los índices libres: el límite de 36 es real.
+- **`AIMP_GHOST_OWN=1` pasa a ser el valor por defecto** (con `AIMP_GHOST=3`); `test_walk` lo apaga (prueba los NPC del nivel). `mod/dist`: `winmm.dll` `ae1d252d…`, `xinput1_3.dll` `e23b235d…`; mismo protocolo (v3). Log: `tmp/aimp-194.log`.

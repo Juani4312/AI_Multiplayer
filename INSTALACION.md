@@ -267,7 +267,8 @@ Valores: `0`/`1` = apagado/prendido. Entre paréntesis, el valor por defecto. Lo
 | `AIMP_GHOST_WALK` | 0 | 1 = el avatar camina y corre con su animación (recomendado) |
 | `AIMP_GHOST_PUPPET` | 1 | con `WALK`: el avatar se pone cada frame en la posición exacta del otro ("títere") |
 | `AIMP_GHOST_DELAY_MS` | 8000 | cuánto esperar después de aparecer para elegir el NPC |
-| `AIMP_GHOST_NPC_TYPE` | 6 | tipo de NPC que se usa (6 = civil) |
+| `AIMP_GHOST_OWN` | 1 | el avatar es un personaje propio (una copia de un civil del nivel, mujer si hay) que aparece cuando el compañero llega al nivel y desaparece si se va; ningún guion lo usa. 0 = toma un civil del nivel (lo de antes) |
+| `AIMP_GHOST_NPC_TYPE` | 6,3 | tipos de NPC que se copian o se usan, en orden de preferencia (6 = civil, 3 = tripulante) |
 | `AIMP_GHOST_PREFER_FEMALE` | 1 | si hay una civil, se la prefiere (Amanda es mujer) |
 | `AIMP_GHOST_INVINCIBLE` | 1 | el avatar no recibe daño (matarlo daba game over por civiles) |
 | `AIMP_GHOST_CROUCH` | 4 | cómo se muestra el agachado del otro: 4 = pose de agachado del juego; 0 = no se agacha |
