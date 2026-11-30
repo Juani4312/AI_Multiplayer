@@ -3,7 +3,7 @@
 Mod de investigación e interoperabilidad, de uso personal, sobre una copia comprada del juego.
 No contiene ni redistribuye binarios, assets ni código del juego.
 
-**Estado (2026-11-21):** experimental. Dos jugadores, uno en Linux (Proton) y otro en Windows, conectados por Tailscale, juegan la misma partida: se ven, comparten los "usar", el inventario y la munición, el cliente arranca con la partida del host y, si uno cae, el otro lo revive desde una terminal de guardado. El avatar del otro jugador es un "títere": un NPC (una mujer, donde se puede) que cada frame se pone en la posición exacta del otro, con animación de caminar, correr y agacharse. Todavía no es un coop completo: la IA y el Alien corren por separado en cada máquina, las armas de fuego no se ven del otro lado y solo algunas interacciones del mundo se sincronizan. **Dónde quedamos y qué sigue:** sección "Estado actual y siguiente paso", al final.
+**Estado (2026-11-30):** experimental, ya se jugó de verdad de a dos (del Torrens al aeropuerto de Sevastopol). Dos jugadores, uno en Linux (Proton) y otro en Windows, conectados por Tailscale, juegan la misma partida: se ven, comparten los "usar", el inventario y la munición, el cliente arranca con la partida del host y, si uno cae, el otro lo revive desde una terminal de guardado. El avatar del otro jugador es un "títere": un NPC (una mujer, donde se puede) que cada frame se pone en la posición exacta del otro, con animación de caminar, correr y agacharse. Todavía no es un coop completo: la IA y el Alien corren por separado en cada máquina, las armas de fuego no se ven del otro lado y solo algunas interacciones del mundo se sincronizan. **Dónde quedamos y qué sigue:** sección "Estado actual y siguiente paso", al final.
 
 | Parte | Qué hace | Estado |
 |-------|----------|--------|
@@ -11,14 +11,15 @@ No contiene ni redistribuye binarios, assets ni código del juego.
 | Red | UDP propio (20 paquetes/s con el estado del jugador, eventos repetidos) | ✅ por Tailscale, 0 pérdidas |
 | Avatar | NPC del nivel sin IA, títere de la posición exacta del otro: camina, corre, se agacha (pose), mira hacia donde mira el otro. Es una mujer si hay una en el nivel o si el mod puede hacer aparecer una | ✅ dos máquinas; avatar mujer en una (corridas 158–159) |
 | "Usar" compartido | botones, cajas e ítems: el uso del otro lo repite el avatar | ✅ botones del transit con dos máquinas |
-| Pines compartidos | lo que el avatar no puede usar se replica reinyectando un pin de los scripts, en los dos sentidos: el robot barredor (el ícono del "usar"), **las puertas** (el desbloqueo del mecanismo, cualquiera sea la forma de abrirla; del otro lado queda desbloqueada y se abre al acercarse) y **las cajas con botín** (el primero que la abre la sortea; para el otro queda saqueada) | ✅ en una máquina con el peer (corridas 152–156, 163–169) |
+| Pines compartidos | lo que el avatar no puede usar se replica reinyectando un pin de los scripts, en los dos sentidos: el robot barredor (el ícono del "usar"), **las puertas** (el desbloqueo del mecanismo, cualquiera sea la forma de abrirla; del otro lado queda desbloqueada y se abre al acercarse), **las cajas con botín** (el primero que la abre la sortea; para el otro queda saqueada), **los generadores, las opciones de las terminales y las radios** (lo que activa uno queda activado para los dos) | ✅ en una máquina con el peer (corridas 152–156, 163–169, 187) |
 | Inventario compartido | lo que uno agarra lo reciben los dos; lo que uno gasta se descuenta a los dos | ✅ dos máquinas (corrida 119) |
 | Copia del save | el cliente arranca con la partida del host; guardar juntos; game over con el checkpoint del host | ✅ dos máquinas (corrida 119) |
 | Muerte en coop | el que cae queda caído (invencible, el Alien lo ignora); el compañero lo revive con una terminal de guardado; si caen los dos, game over | ✅ en una máquina con el peer |
 | Dificultad y menú Coop | menú "Coop" del juego (en Extras): dificultad del coop y "Opciones avanzadas" (Alien, caer y revivir, guardado exigente, inventario y cajas compartidos), que decide el host | ✅ en una máquina |
 | Avisos | avisos sin pausa (cartel de consejos del HUD) y con el diálogo "Warning" del juego | ✅ en una máquina (corridas 149–151) |
 | Arrojables | bengala, noisemaker, molotov, minas: aparecen en la otra máquina con la misma trayectoria y quedan donde cayó el original | 🟡 vuelo ✅ con dos máquinas; dónde cae, verificado en una |
-| Disparadores de los scripts | zonas y eventos de la misión los decide el host | ✅ objetivos con dos máquinas (corrida 119); algunos pines de composites compartidos no se encuentran |
+| Disparadores de los scripts | las zonas y los volúmenes de la jugadora (diálogos, cinemáticas, terminales de misión) los dispara **el primero que llega**, en las dos máquinas; los de NPCs y del Alien los decide el host. Si un script necesita al NPC que hace de avatar, se lo suelta (la historia manda) | ✅ jugado de a dos (Torrens y aeropuerto); el primero que llega, con el peer (corrida 189) |
+| Pausa compartida | si uno pone pausa, el otro también (con un aviso); se reanuda cuando salen los dos | 🟡 mecanismo verificado (corrida 190); el módulo, sin probar en el juego |
 
 El detalle de cada paso está en `work/PROGRESS.md`. La evidencia de ingeniería inversa está en `work/findings/` (hallazgos 01–21).
 
@@ -73,13 +74,13 @@ Las herramientas sirven para orientarse y ponerle nombre a lo que ve el mod; los
 
 ## Limitaciones conocidas
 
-- No hay modelo de Amanda en tercera persona: el avatar es un NPC del nivel (una obrera donde se puede). No camina agachado (se desliza en la pose) y a veces los pies no siguen el ritmo del desplazamiento.
+- No hay modelo de Amanda en tercera persona: el avatar es un NPC del nivel (una obrera donde se puede). Si un script lo necesita (un tripulante del Torrens, por ejemplo), el mod lo suelta y toma otro; puede quedar sin avatar. No camina agachado (se desliza en la pose) y a veces los pies no siguen el ritmo del desplazamiento.
 - Arrojables: la réplica vuela igual; cuando el original se asienta, la réplica se borra y aparece quieta en ese punto (un "salto" corto).
 - La IA de los NPCs y el Alien corren por separado en cada máquina: el Alien persigue a cada jugador en su propia máquina.
-- Las armas de fuego no se ven del otro lado (el disparo ni el lanzallamas), ni lo que se elige en una terminal. De las interacciones del mundo, se sincronizan los botones del transit, los disparadores de zona, el robot barredor y el desbloqueo de las puertas.
+- Las armas de fuego no se ven del otro lado (el disparo ni el lanzallamas). De las interacciones del mundo, se sincronizan los botones del transit, los disparadores de zona, el robot barredor, el desbloqueo de las puertas, los generadores, las opciones de las terminales y las radios; otras interacciones en primera persona todavía hay que hacerlas en las dos máquinas.
 - Los ítems sueltos quedan en el mundo de cada máquina: con el inventario compartido, lo que uno levanta lo reciben los dos, pero el otro todavía ve el ítem. Las cajas con botín, en cambio, las sortea el primero que las abre y para el otro quedan cerradas (la tapa no se ve abierta).
 - Los lockers y la terminal de guardado no se replican a propósito: son acciones de cada jugador.
-- Crear personajes nuevos (en vez de reusar un NPC) hace caer el juego. Ver el hallazgo 12.
+- Crear personajes nuevos (en vez de reusar un NPC) hace caer el juego por el camino de `SpawnCharacter`; por el de autoridad funciona pero la jugadora clonada es invisible. Falta probar clonar un NPC civil (`AIMP_GHOST_FROM_TYPE=6`). Ver el hallazgo 12 y `work/NOTES.md` (2026-11-30).
 
 Detalle y lo que haría falta para resolverlas: `work/CONTINGENCIAS.md`.
 
@@ -107,6 +108,6 @@ Las corridas se pueden hacer sin nadie al teclado y sin otra máquina (Linux, Pr
 
 ## Estado actual y siguiente paso
 
-- **Último (2026-11-23):** el menú "Coop" tiene el selector de dificultad (Normal / Difícil / Pesadilla / Personalizada) y el submenú **"Opciones avanzadas"**: escala del Alien y de humanos y androides (Normal / Difícil / Pesadilla), caer y revivir, guardado exigente, inventario y cajas compartidos, y botín (Normal / Reducido / Escaso). Todo el mod se ve en inglés o en español. Está armado por el mod con los componentes del propio juego; las opciones las decide el host y el que se une las ve bloqueadas. **Caer y revivir "Normal":** el caído se desangra 90 s y el compañero lo levanta mirándolo y manteniendo R (en ese momento R no recarga); el Alien mata de una. Verificado en una máquina con el peer (el botín, todavía sin ver en una caja).
-- **Siguiente:** la prueba de a dos (`work/windows/instructions.md` 8g, DLL `36e5539f…`): menú Coop, caer y revivir, botín, robot, puertas, cajas, avatar mujer, avisos. Que el amigo pruebe la variante `xinput1_3.dll` (`INSTALAR_CON_CLAUDE.md`, sección 2).
+- **Último (2026-11-29/30):** primera partida de verdad con el amigo, del Torrens al aeropuerto. Arreglado lo que trabó o molestó jugando: el briefing de Verlaine (el avatar era Taylor y el mod le bloqueaba las órdenes del guion; ahora la historia manda), las zonas y los volúmenes de la jugadora los dispara el primero que llega, el bajón a 40–50 fps en Sevastopol (era el mod: 130 veces más rápido bajo Proton), un cierre del juego (el avatar tomaba un cadáver), el generador, la terminal y la radio que activaba uno (ahora los dos), el medikit que se podía usar dos veces y la pausa compartida. `mod/dist`: `winmm.dll` `f811817f…` (protocolo v3; el amigo tiene que actualizar).
+- **Siguiente:** probar en el juego (workspace 10 visible) la pausa compartida, el medikit con uno en la mano y el experimento del modelo propio para el avatar (`AIMP_GHOST=1`, `AIMP_GHOST_CLONE_AUTH=1`, `AIMP_GHOST_FROM_TYPE=6`); después, otra partida de a dos desde `saves/airport-coop.tar.gz`.
 - Detalle y pendientes: `work/PROGRESS.md`. Historial de sesiones: `work/HISTORIAL.md`.

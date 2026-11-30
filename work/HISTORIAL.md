@@ -6,6 +6,19 @@ Lo que se hizo en cada sesión, del más nuevo al más viejo. Antes estaba al fi
 - Evidencia de cada corrida: `work/NOTES.md`.
 - Log cronológico corto: `work/LOG.md`.
 
+**2026-11-29/30 (primera partida de verdad con el amigo, Torrens → aeropuerto; corridas 185–191):**
+- **Jugado de a dos** (papito host, el amigo en Windows por Tailscale): del Torrens hasta el aeropuerto de Sevastopol. Lo que fue saliendo se arregló sobre la marcha (detalle y evidencia en `work/NOTES.md`, 2026-11-30):
+  - **Briefing de Verlaine trabado:** el avatar era Taylor y el mod le bloqueaba las órdenes del guion. Ahora, si un script le da una orden al NPC del avatar, el mod lo suelta y toma otro (`AIMP_GHOST_SCRIPT_RELEASE`). Verificado jugando.
+  - **Zonas y volúmenes "el primero que llega"** (pedido del usuario): las zonas de la jugadora y los 67 volúmenes que filtran a la jugadora (tabla generada de los volcados) los dispara el primero que entra, en las dos máquinas; salen cuando no queda nadie. Arregla el NPC que no salía corriendo y la vent que no se habilitaba.
+  - **Bajón de fps en Sevastopol:** era el mod. El hook de pines leía la memoria con `ReadProcessMemory` ~25 veces por disparo (40 µs bajo Proton; el aeropuerto dispara 20.000–32.000 pines/s). Ahora 0,3 µs: el aeropuerto anda al tope del monitor.
+  - **Cierre del juego:** el avatar tomó un cadáver con guion (`crowbar_corpse`). Ahora solo NPCs con esqueleto y salud.
+  - **Generador, terminal y radio** (pedido del usuario: "que uno solo pueda avanzarlo"): se comparte el resultado (el `complete` del generador, la opción elegida en cualquier terminal, el encendido de la radio). Verificado con el peer: la misión avanza en la otra máquina (luces, puertas con energía, objetivo, música).
+  - **Medikit duplicado:** si el otro gasta el último medikit o arrojable, se guarda lo que hay en la mano (sin probar con uno en la mano).
+  - **Pausa compartida:** si uno pone pausa, el otro también (mecanismo verificado con memsrv; el módulo, sin probar en el juego).
+- Herramientas: `gen_tvf_player.py`, `use_names.py` nombra también los usos remotos, micro-prueba de rendimiento del hook en `test_pins` (corre también con el Wine de Proton 9).
+- Partidas: la del amigo en `saves/torrens-coop.tar.gz` (Torrens) y `saves/airport-coop.tar.gz` (llegada al aeropuerto, la última). `mod/dist`: `winmm.dll` `f811817f…` y siguientes (ver `git log -- mod/dist/`).
+- **Siguiente:** con el workspace 10 visible, probar la pausa compartida, el medikit en la mano y el experimento del modelo propio para el avatar (clonar un NPC civil por el camino de autoridad: `AIMP_GHOST=1`, `AIMP_GHOST_CLONE_AUTH=1`, `AIMP_GHOST_FROM_TYPE=6`). Pedido del usuario: un modelo fijo para el otro jugador, que no se pise con los NPC y tenga animaciones.
+
 **2026-11-23 (sesión local, corridas 170–182):**
 - **Menú "Coop" con "Opciones avanzadas"** (pedido del usuario): el mod arma el menú con los componentes del propio juego (Scaleform: crea los ítems de ActionScript y los agrega a la página de Extras). Selector "Dificultad del coop" (Normal / Difícil / Pesadilla / Personalizada) y un submenú con escala del Alien, humanos y androides, caer y revivir, guardado exigente, inventario compartido, cajas compartidas y botín. Las tres primeras las fija la dificultad salvo en Personalizada. Se guardan en `opciones.txt`; **las decide el host** y el que se une las ve en gris.
 - **Humanos y androides:** cada escalón sube sus sentidos y el daño que hacen (como de Medium a Hard y de Hard a Nightmare), sobre la dificultad del juego.

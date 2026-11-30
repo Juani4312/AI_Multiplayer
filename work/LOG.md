@@ -283,3 +283,4 @@
 - 03:08 (2026-11-30) Pedido del usuario: seguir solo todo lo posible. Orden: TriggerVolumeFilter por el primero que llega, pausa, modelo fijo.
 - 03:23 (2026-11-30) Corrida 189: volúmenes de jugadora (67 ids de TriggerVolumeFilter, tvf_player.h) por el primero que llega; triggered fuera de la red; natural del host pasa cuando es el primero. Verificado en el aeropuerto con el peer. mod/dist ba75a394 (8593fdf); instalado. Partida intacta.
 - 03:37 (2026-11-30) Corrida 190: pausa = *[0x016F194C] (0x401), pedidos en +0xD (1 pausa, 2 reanuda), verificado con memsrv. pause.c (AIMP_EVT_PAUSE) con test_sync; corrida 191 trabada: el ws 10 quedó oculto (el usuario usa el 9 en el HDMI). mod/dist f811817f (61fac77), instalado.
+- 03:44 (2026-11-30) Pedido del usuario: guardar y documentar todo para seguir otro día. README, HISTORIAL y PROGRESS ("Para retomar") al día; AIMP_GHOST_FROM_TYPE para el experimento del modelo propio. Cierre: mode.sh play.
