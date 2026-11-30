@@ -56,8 +56,11 @@
  * (UI_Container_1, id e10e7b26, emptied 5d29c014: se cierra y se oculta el "usar").
  * AIMP_SYNC_PINS_ZONES=1 (por defecto; 2026-11-30, pedido del usuario: "si están vivos varios, deben estar todos; si hay
  * uno solo, avanza solo"): las zonas del jugador (PlayerTriggerBox 2f3efad3, on_entered af66ad73 / on_exited b357f479:
- * diálogos, terminales de misión como la del Torrens, cinemáticas) se disparan cuando están adentro todos los jugadores
- * que cuentan: con jugador en el mismo nivel, datos frescos y no caídos (death.c). Cada máquina bloquea su disparo
+ * diálogos, terminales de misión como la del Torrens, cinemáticas) se disparan cuando pasaron por ellas todos los
+ * jugadores que cuentan: con jugador en el mismo nivel, datos frescos y no caídos (death.c). El que entra queda anotado
+ * aunque después salga (2026-11-30, partida con el amigo: con "adentro a la vez", las zonas de paso como las luces del
+ * pasillo del Torrens no se disparaban nunca; pedido del usuario: que no se bloquee). Ya disparada, la zona sigue adentro
+ * mientras quede alguien que cuente adentro: on_exited cuando salieron todos. Cada máquina bloquea su disparo
  * natural y anota si su jugador está adentro (por pid); el cliente se lo avisa al host (AIMP_EVT_ZONE). El host combina y,
  * cuando cambia el resultado, dispara el pin en su máquina (inyectado) y lo manda al cliente (AIMP_EVT_PIN, como antes).
  * Sin compañero que cuente, el disparo natural del host pasa (como sin coop) y se manda. Cuando alguien deja de contar
@@ -215,6 +218,7 @@ static void pend_push(const PinEvt *p, uint32_t level, uint32_t seq)
 typedef struct {
     uint32_t pid, type, eid, mfl_in, mfl_out;
     uint8_t used, in_local, in_remote, fired;
+    uint8_t seen_local, seen_remote; /* pasó por la zona desde la última salida (aunque ya no esté adentro) */
 } Zone;
 typedef struct {
     PinEvt p;
@@ -273,6 +277,8 @@ static int zone_partner_here(void)
 }
 static int zone_partner_counts(void) { return zone_partner_here() && !death_remote_is_downed(); }
 
+static const char *zone_where(int in, int seen) { return in ? "adentro" : seen ? "pasó" : "afuera"; }
+
 /* Host, thread principal: dispara el pin de la zona acá (inyectado, con reintento) y lo manda al cliente. */
 static void zone_apply(Zone *z, int in, const char *why)
 {
@@ -280,6 +286,10 @@ static void zone_apply(Zone *z, int in, const char *why)
     uint32_t mfl = in ? (z->mfl_in ? z->mfl_in : 0x11000000u) : (z->mfl_out ? z->mfl_out : 0x12000000u);
     PinEvt p = { z->pid, pin, z->type ? z->type : ZONE_TYPE, z->eid, mfl };
     z->fired = (uint8_t)in;
+    if (!in) { /* salieron todos: para la próxima entrada cuenta de nuevo quién pasa */
+        z->seen_local = z->in_local;
+        z->seen_remote = z->in_remote;
+    }
     g_n_zone_fired++;
     pend_push(&p, g_level, 0);
     EnterCriticalSection(&g_out_cs);
@@ -288,28 +298,32 @@ static void zone_apply(Zone *z, int in, const char *why)
     if (g_zone_lines < 3000) {
         g_zone_lines++;
         log_printf("ZONA pid %08x: %s en las dos máquinas (%s; host %s, cliente %s)", z->pid, in ? "ENTRARON" : "SALIERON", why,
-                   z->in_local ? "adentro" : "afuera", z->in_remote ? "adentro" : "afuera");
+                   zone_where(z->in_local, z->seen_local), zone_where(z->in_remote, z->seen_remote));
     }
 }
 
-/* Host, thread principal: la zona está adentro si están adentro todos los que cuentan. */
+/* Host, thread principal: la zona entra cuando pasaron todos los que cuentan y sale cuando no queda ninguno adentro. */
 static void zone_eval(Zone *z, const char *why)
 {
     int cl = !death_is_downed(), cr = zone_partner_counts();
     if (!cl && !cr)
         return; /* nadie cuenta (caídos los dos): no cambia */
-    int want = (!cl || z->in_local) && (!cr || z->in_remote);
+    int want = z->fired ? (cl && z->in_local) || (cr && z->in_remote) : (!cl || z->seen_local) && (!cr || z->seen_remote);
     if (want != (int)z->fired) {
         zone_apply(z, want, why);
         return;
     }
-    if (!want && (z->in_local || z->in_remote)) {
+    if (g_zone_lines >= 3000)
+        return;
+    if (!want && (z->seen_local || z->seen_remote)) {
         g_n_zone_wait++;
-        if (g_zone_lines < 3000) {
-            g_zone_lines++;
-            log_printf("ZONA pid %08x: espera a todos (%s; host %s%s, cliente %s%s)", z->pid, why, z->in_local ? "adentro" : "afuera",
-                       cl ? "" : " (no cuenta)", z->in_remote ? "adentro" : "afuera", cr ? "" : " (no cuenta)");
-        }
+        g_zone_lines++;
+        log_printf("ZONA pid %08x: espera a todos (%s; host %s%s, cliente %s%s)", z->pid, why, zone_where(z->in_local, z->seen_local),
+                   cl ? "" : " (no cuenta)", zone_where(z->in_remote, z->seen_remote), cr ? "" : " (no cuenta)");
+    } else if (want && ((cl && !z->in_local) || (cr && !z->in_remote))) {
+        g_zone_lines++;
+        log_printf("ZONA pid %08x: sigue adentro mientras quede alguien (%s; host %s, cliente %s)", z->pid, why,
+                   z->in_local ? "adentro" : "afuera", z->in_remote ? "adentro" : "afuera");
     }
 }
 
@@ -347,8 +361,11 @@ static void zones_frame(void)
         else
             z->mfl_out = tmp[i].p.mflags;
         z->in_local = (uint8_t)in;
+        if (in)
+            z->seen_local = 1;
         if (tmp[i].passed) {
             z->fired = (uint8_t)in;
+            z->seen_local = (uint8_t)in;
             g_n_zone_pass++;
         } else
             zone_eval(z, in ? "el host entró" : "el host salió");
@@ -366,7 +383,7 @@ static void zones_frame(void)
             if (!g_zone[i].used)
                 continue;
             if (reset_remote)
-                g_zone[i].in_remote = 0;
+                g_zone[i].in_remote = g_zone[i].seen_remote = 0;
             if (dropped)
                 zone_eval(&g_zone[i], "cambió quién cuenta");
         }
@@ -409,6 +426,8 @@ void pins_zone_event(const AimpEvt *e)
     if (!in && !z->mfl_out)
         z->mfl_out = pe.mflags;
     z->in_remote = (uint8_t)in;
+    if (in)
+        z->seen_remote = 1;
     g_n_zone_remote++;
     zone_eval(z, in ? "el cliente entró" : "el cliente salió");
 }
@@ -899,7 +918,7 @@ int pins_install_at(void *target, AimpNet *net)
         log_printf("AIMP_SYNC_PINS_SHARED_MAP: %d pines que se mandan como el de una hermana [%s]", g_nmap, s8);
         g_zones_on = aimp_env_int(L"AIMP_SYNC_PINS_ZONES", 1) != 0;
         log_printf("AIMP_SYNC_PINS_ZONES=%d: %s", g_zones_on,
-                   g_zones_on ? "las zonas del jugador (PlayerTriggerBox) esperan a todos los jugadores vivos; con uno solo vivo, avanza solo"
+                   g_zones_on ? "las zonas del jugador (PlayerTriggerBox) esperan a que pasen todos los jugadores vivos (no hace falta a la vez); con uno solo vivo, avanza solo"
                               : "las zonas del jugador las decide solo el host");
         if (!net || !net->mode)
             log_printf("AIMP_SYNC_PINS=1 sin red (AIMP_NET): no se sincroniza nada");

@@ -295,6 +295,7 @@ int main(void)
     uint8_t *blk = (uint8_t *)g_cm + CM_BLOCKS + 2 * CM_BLOCK_SIZE; /* el bloque del NPC, autoritativo */
     putp(blk, BLOCK_CHARACTER, npc);
     blk[BLOCK_AUTHORITY] = 1;
+    putp(npc, CHR_HEALTHCOMP + HEALTHCOMP_OWNER, npc); /* para AIMP_GHOST_INVINCIBLE (y soltarlo como estaba) */
     float lp[3] = { 1.0f, 2.0f, 3.0f };
     memcpy(local + CHR_POS, lp, 12);
     putf(local, CHR_YAW, 0.25f);
@@ -395,9 +396,8 @@ int main(void)
               r3 & 0xFF);
     }
 
-    printf("[filtro de SwitchCommand: la IA no puede cambiarle el comando al avatar]\n");
+    printf("[filtro de SwitchCommand: pasan el MOVE_TOWARDS del mod y los cambios de otros personajes]\n");
     uint32_t actrl = (uint32_t)(uintptr_t)npc + CHR_SCRIPTCTRL, ours = get32(npc, CHR_SCRIPTCTRL + CMDCTRL_CURRENT);
-    CHECK(ghost_switch_filter(actrl, (uint32_t)(uintptr_t)other) == 0, "GOTO de la IA sobre el avatar: bloqueado");
     CHECK(ghost_switch_filter(actrl, ours) == 1, "el MOVE_TOWARDS del mod: pasa");
     CHECK(ghost_switch_filter(actrl, 0) == 1, "cambiar a ningún comando: pasa");
     CHECK(ghost_switch_filter((uint32_t)(uintptr_t)local + CHR_SCRIPTCTRL, (uint32_t)(uintptr_t)other) == 1, "otro personaje: pasa");
@@ -451,6 +451,36 @@ int main(void)
     CHECK(g_teleports == tp0 + 1, "no vuelve a girar si ya mira hacia ahí (%u)", g_teleports - tp0);
     net.have_remote = 0;
 
+    printf("[AIMP_GHOST_SCRIPT_RELEASE: un script del nivel le da un GOTO al avatar: pasa y se suelta el NPC]\n");
+    {
+        uint8_t inv_a = npc[CHR_INVINCIBLE], inv_b = npc[CHR_PLAYER_ONLY_DAMAGE];
+        CHECK((inv_a & 8) && (inv_b & 8), "antes: el avatar es invencible (+0x2e8 %02x, +0x2ea %02x)", inv_a, inv_b);
+        CHECK(ghost_switch_filter(actrl, (uint32_t)(uintptr_t)other) == 1, "GOTO del script sobre el avatar: pasa");
+        CHECK(ghost_switch_filter(actrl, (uint32_t)(uintptr_t)other) == 1, "y los que siguen también");
+        uint32_t st3 = g_starts, up3 = g_updates, tp3 = g_teleports;
+        lp[0] = 40.0f; /* el otro se va lejos: un avatar lo seguiría (orden nueva y teletransporte) */
+        memcpy(local + CHR_POS, lp, 12);
+        for (int i = 0; i < 300; i++, now += step)
+            ghost_frame(now, &net, 16);
+        CHECK(g_starts == st3 && g_updates == up3 && g_teleports == tp3,
+              "soltado: ni órdenes ni teletransportes (inicios +%u, actualizaciones +%u, teletransportes +%u)", g_starts - st3,
+              g_updates - up3, g_teleports - tp3);
+        CHECK(!(npc[CHR_INVINCIBLE] & 8) && !(npc[CHR_PLAYER_ONLY_DAMAGE] & 8),
+              "invencibilidad como estaba antes del mod (+0x2e8 %02x, +0x2ea %02x)", npc[CHR_INVINCIBLE], npc[CHR_PLAYER_ONLY_DAMAGE]);
+        CHECK(ghost_avatar() == 0, "sin avatar (el único NPC del tipo es de la historia): 0x%08x", ghost_avatar());
+        CHECK(ghost_switch_filter(actrl, (uint32_t)(uintptr_t)other) == 1, "el filtro ya no lo toca");
+        make_req(r, 3, 6, "\x5a\x11\x60\xb3\x7e\x03\xa5\xdc", 35.0f); /* otro civil del mismo tipo */
+        ((AuthFn)(void *)(img + AIMP_RVA_SPAWN_AUTH))(g_this, NULL, r, 0);
+        ((ScFn)(void *)(img + AIMP_RVA_SPAWN_CHAR))(g_sc_this, NULL, r);
+        uint8_t *npc2 = (uint8_t *)(uintptr_t)get32(g_narr, 4);
+        CHECK(npc2 && npc2 != npc, "apareció otro NPC de tipo 6 (0x%08x)", (uint32_t)(uintptr_t)npc2);
+        for (int i = 0; i < 120; i++, now += step)
+            ghost_frame(now, &net, 16);
+        CHECK(ghost_avatar() == (uint32_t)(uintptr_t)npc2, "el avatar pasa al otro, no al soltado (0x%08x)", ghost_avatar());
+        CHECK(ghost_switch_filter((uint32_t)(uintptr_t)npc2 + CHR_SCRIPTCTRL, (uint32_t)(uintptr_t)other) == 1 && ghost_avatar() != 0,
+              "un comando de script sobre el nuevo avatar también pasa (se suelta en el próximo frame)");
+    }
+
     CHECK(g_null_switches == 0, "nunca SwitchCommand(ctrl, NULL), que hace caer el juego (%u)", g_null_switches);
     CHECK(g_misaligned == 0, "posiciones y destinos alineados a 16 (%u)", g_misaligned);
 
@@ -480,7 +510,12 @@ int main(void)
     expect(log, "move_type 1 (3 a más de 500 cm del objetivo)", 1);
     expect(log, "orden antes de ubicarlo; controlador de tareas: PLAY_ANIMATION", 1);
     expect(log, "controlador de tareas: ninguno)", 1);
-    expect(log, "bloqueado el comando GOTO", 1);
+    expect(log, "bloqueado el comando GOTO", 0);
+    expect(log, "un script del nivel le dio un comando al avatar 0x", 1);
+    expect(log, "(GOTO, 0x", 1);
+    expect(log, "soltado: invencibilidad como estaba (+0x2e8 08 -> 00, +0x2ea 08 -> 00)", 1);
+    expect(log, "los que había los usa la historia", 1);
+    expect(log, "AIMP_GHOST_SCRIPT_RELEASE=1: si un script del nivel le da un comando al avatar", 1);
     expect(log, "bloqueo de los comandos de la IA 1; motivación cinemática 1", 1);
     expect(log, "hook ConditionHasMotivation (FUN_006d3630): instalado", 1);
     expect(log, "motivación cinemática forzada para el avatar", 1);

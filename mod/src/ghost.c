@@ -209,6 +209,18 @@ static int64_t g_spd_at;
 static int g_invincible = 1, g_inv_bad;
 static uint32_t g_inv_chr;
 static int64_t g_inv_last;
+static uint8_t g_inv_orig_a, g_inv_orig_b; /* bits 8 de +0x2E8/+0x2EA antes de que el mod los pusiera (para soltarlo) */
+/* AIMP_GHOST_SCRIPT_RELEASE (2026-11-30, partida con el amigo en el Torrens: el avatar era Taylor y el mod le bloqueó el
+ * OUTRO_2 de BIND_GoToTaylorBriefing; sin él no corre GOTO_Taylor_ToBridge, LogicCounter_1 no llega al límite y el
+ * briefing de Verlaine no arranca). Pedido del usuario: que no se bloquee. Con la orden en el controlador de scripts
+ * (+0x3570), lo que llega ahí y no es del mod son comandos de los scripts del nivel: la historia manda. El filtro deja
+ * pasar el comando, el NPC se suelta (motivación natural, visible, invencibilidad como estaba), no se lo vuelve a usar
+ * en ese nivel y se busca otro candidato. 0 = bloquearlos como antes. En el controlador de tareas (+0x3820, donde
+ * manda la IA) se siguen bloqueando. */
+static int g_script_release = 1;
+static volatile uint32_t g_release_chr, g_release_cmd, g_release_type;
+#define RELEASED_MAX 16
+static uint32_t g_released[RELEASED_MAX], g_nreleased;
 /* plantado después de girar (no camina hasta que el otro se mueve) */
 static int g_hold;
 static float g_hold_p[4] __attribute__((aligned(16)));
@@ -598,6 +610,7 @@ int ghost_install(void)
                            fl, (double)f18, g_walk_rearm_cm);
             g_cur_type = g_walk_type;
             g_walk_block = aimp_env_int(L"AIMP_GHOST_WALK_BLOCK", 1);
+            g_script_release = aimp_env_int(L"AIMP_GHOST_SCRIPT_RELEASE", 1);
             if (g_walk_block)
                 ctrl_set_switch_filter(ghost_switch_filter); /* ctrl_install (después) instala el hook */
             /* Corrida 24: sin motivación cinemática, el árbol del civil ignora los comandos de script. */
@@ -634,6 +647,10 @@ int ghost_install(void)
             log_printf("AIMP_GHOST_WALK=1 (fase 4b, experimental): MOVE_TOWARDS en el controlador +0x%x con move_type %d (%d a más de %d cm del objetivo), destino cada %d ms, %s, teletransporte a más de %d cm; NOAUTH %d; bloqueo de los comandos de la IA %d; motivación cinemática %d",
                        g_walk_off, g_walk_type, g_walk_type_far, g_walk_far_cm, (int)(g_walk_ticks * 1000 / g_freq), rs, g_walk_tp_cm,
                        g_noauth, g_walk_block, g_walk_cine);
+            log_printf("AIMP_GHOST_SCRIPT_RELEASE=%d: %s", g_script_release,
+                       g_script_release && g_walk_off == CHR_SCRIPTCTRL
+                           ? "si un script del nivel le da un comando al avatar, se lo deja y se suelta el NPC (la historia manda)"
+                           : "los comandos de los scripts sobre el avatar se bloquean");
         }
     } else {
         log_printf("AIMP_TRACE_SPAWN=1: se loguean los pedidos de spawn (solo mira)");
@@ -872,6 +889,7 @@ static int fs_try(int64_t now)
     return 0;
 }
 
+static int was_released(uint32_t p);
 static void pick_npc(const Chars *c, int64_t now)
 {
     if (g_fs_until && now < g_fs_until)
@@ -883,7 +901,7 @@ static void pick_npc(const Chars *c, int64_t now)
     int rank = -1;
     for (uint32_t i = 0; i < c->nnpc; i++) {
         uint32_t def = 0, type = 0;
-        if (c->npc[i] && mem_u32(c->npc[i] + CHR_DEF, &def) && def && mem_u32(def + DEF_TYPE, &type))
+        if (c->npc[i] && !was_released(c->npc[i]) && mem_u32(c->npc[i] + CHR_DEF, &def) && def && mem_u32(def + DEF_TYPE, &type))
             for (int k = 0; k < g_n_npc_types && (rank < 0 || k < rank); k++)
                 if ((int)type == g_npc_types[k]) {
                     rank = k;
@@ -893,7 +911,7 @@ static void pick_npc(const Chars *c, int64_t now)
     int want_type = rank >= 0 ? g_npc_types[rank] : -1;
     for (uint32_t i = 0; i < c->nnpc; i++) {
         uint32_t def = 0, type = 0;
-        if (rank >= 0 && c->npc[i] && mem_u32(c->npc[i] + CHR_DEF, &def) && def && mem_u32(def + DEF_TYPE, &type) &&
+        if (rank >= 0 && c->npc[i] && !was_released(c->npc[i]) && mem_u32(c->npc[i] + CHR_DEF, &def) && def && mem_u32(def + DEF_TYPE, &type) &&
             (int)type == want_type) {
             if (!best) {
                 best = c->npc[i];
@@ -930,7 +948,8 @@ static void pick_npc(const Chars *c, int64_t now)
             log_printf("GHOST: no hay NPC de tipo %s en el nivel (%u NPCs); se pasa al clon", g_npc_types_s, c->nnpc);
             g_t0 = now - g_npc_ticks; /* para que siga con el clon */
         } else if (!g_warned_npc) {
-            log_printf("GHOST: no hay NPC de tipo %s en el nivel (%u NPCs); se reintenta cada 1 s", g_npc_types_s, c->nnpc);
+            log_printf("GHOST: no hay NPC de tipo %s en el nivel (%u NPCs%s); se reintenta cada 1 s", g_npc_types_s, c->nnpc,
+                       g_nreleased ? "; los que había los usa la historia" : "");
             g_warned_npc = 1;
         }
         return;
@@ -1183,6 +1202,15 @@ int ghost_switch_filter(uint32_t ctrl, uint32_t cmd)
     uint32_t mine = g_walk_ctrl, type = 0xFFFFFFFFu;
     if (!mine || ctrl != mine || !cmd || g_allow_cmd || cmd_is_ours(cmd, &type) || anim_cmd_is(cmd, g_cmd_a, g_cmd_b))
         return 1;
+    if (g_script_release && g_walk_off == CHR_SCRIPTCTRL) {
+        /* AIMP_GHOST_SCRIPT_RELEASE: pasa este y los que siguen; el thread principal suelta al NPC en el próximo frame */
+        g_release_cmd = cmd;
+        g_release_type = type;
+        g_release_chr = mine - g_walk_off;
+        g_walk_ctrl = 0;
+        g_walk_chr = 0; /* motivación natural: la que le da el juego */
+        return 1;
+    }
     LONG n = InterlockedIncrement(&g_n_blocked);
     if (n <= 20 || (n & 255) == 0) {
         char nm[32];
@@ -1715,6 +1743,10 @@ static void invincible(int64_t now)
         g_inv_bad = 1;
         return;
     }
+    if (g_inv_chr != g_chr) {
+        g_inv_orig_a = a & 8;
+        g_inv_orig_b = b & 8;
+    }
     if (!(a & 8) || !(b & 8)) {
         uint8_t na = a | 8, nb = b | 8;
         mem_write(g_chr + CHR_INVINCIBLE, &na, 1);
@@ -1775,8 +1807,66 @@ static void remote_motion(const AimpPkt *r, float *t, int64_t now)
     }
 }
 
+static int was_released(uint32_t p)
+{
+    for (uint32_t i = 0; i < g_nreleased; i++)
+        if (g_released[i] == p)
+            return 1;
+    return 0;
+}
+
+/* AIMP_GHOST_SCRIPT_RELEASE: el filtro (thread de la IA) dejó pasar un comando de script sobre el avatar. Se lo
+ * suelta: el mod no le da más órdenes, vuelve a ser visible y con la invencibilidad que tenía, y no se lo vuelve a
+ * elegir en este nivel. No se lo teletransporta (corrida 29: teletransportarlo mientras arranca un PLAY_ANIMATION lo
+ * hace caer del piso); el script lo lleva desde donde está. */
+static void release_for_script(int64_t now)
+{
+    uint32_t chr = g_release_chr;
+    if (!chr)
+        return;
+    g_release_chr = 0;
+    if (chr != g_chr)
+        return;
+    char nm[32];
+    cmd_name(g_release_type, nm, sizeof nm);
+    log_printf("GHOST: un script del nivel le dio un comando al avatar 0x%08x (%s, 0x%08x): la historia manda, se lo deja y se "
+               "suelta el NPC; se busca otro (AIMP_GHOST_SCRIPT_RELEASE)",
+               chr, nm, g_release_cmd);
+    if (g_hidden && g_hidden_chr == chr && g_set_invisible) {
+        g_set_invisible((void *)chr, NULL, 0);
+        log_printf("GHOST: NPC 0x%08x soltado: visible de nuevo", chr);
+    }
+    g_hidden = 0;
+    g_hidden_chr = 0;
+    if (g_inv_chr == chr && !g_inv_bad) {
+        uint8_t a = 0, b = 0;
+        if (mem_u8(chr + CHR_INVINCIBLE, &a) && mem_u8(chr + CHR_PLAYER_ONLY_DAMAGE, &b)) {
+            uint8_t na = (uint8_t)((a & ~8) | g_inv_orig_a), nb = (uint8_t)((b & ~8) | g_inv_orig_b);
+            if (na != a)
+                mem_write(chr + CHR_INVINCIBLE, &na, 1);
+            if (nb != b)
+                mem_write(chr + CHR_PLAYER_ONLY_DAMAGE, &nb, 1);
+            log_printf("GHOST: NPC 0x%08x soltado: invencibilidad como estaba (+0x2e8 %02x -> %02x, +0x2ea %02x -> %02x)", chr, a, na,
+                       b, nb);
+        }
+        g_inv_chr = 0;
+    }
+    if (g_nreleased < RELEASED_MAX)
+        g_released[g_nreleased++] = chr;
+    g_walk_ctrl = 0;
+    g_walk_chr = 0;
+    g_chr = 0;
+    g_last_pick = now; /* G_NPC: el próximo candidato en 1 s */
+    if (g_state != G_NPC)
+        g_state = G_DONE;
+}
+
 static void move_chr(const Chars *c, const AimpNet *net, uint32_t level, int64_t now)
 {
+    if (g_release_chr && g_release_chr == g_chr) { /* llegó en este frame (thread de la IA): ni una orden más */
+        release_for_script(now);
+        return;
+    }
     uint32_t idx;
     const char *where = find_chr(c, g_chr, &idx);
     if (!where) {
@@ -1946,7 +2036,10 @@ void ghost_frame(int64_t now, const AimpNet *net, uint32_t level)
         g_player = local;
         g_chr = 0;
         g_state = G_WAIT_PLAYER;
+        g_nreleased = 0; /* nivel nuevo o partida recargada: los NPC soltados son otros punteros */
+        g_release_chr = 0;
     }
+    release_for_script(now);
     if (g_set_invisible && g_chr && (g_hidden != g_remote_downed || g_hidden_chr != g_chr)) {
         g_set_invisible((void *)g_chr, NULL, (uint32_t)g_remote_downed);
         uint8_t f = 0;
