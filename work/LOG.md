@@ -285,3 +285,12 @@
 - 03:37 (2026-11-30) Corrida 190: pausa = *[0x016F194C] (0x401), pedidos en +0xD (1 pausa, 2 reanuda), verificado con memsrv. pause.c (AIMP_EVT_PAUSE) con test_sync; corrida 191 trabada: el ws 10 quedó oculto (el usuario usa el 9 en el HDMI). mod/dist f811817f (61fac77), instalado.
 - 03:44 (2026-11-30) Pedido del usuario: guardar y documentar todo para seguir otro día. README, HISTORIAL y PROGRESS ("Para retomar") al día; AIMP_GHOST_FROM_TYPE para el experimento del modelo propio. Cierre: mode.sh play.
 - 03:44 (2026-11-30) Cierre: mod/dist 4b77a253 (1b22a86); saves/airport-coop.tar.gz actualizado; mode.sh play (partida del usuario, sin el mod, MildlyInsaneAI y NoHUD reactivados).
+- 13:15 (2026-11-30) Sesión local (pedido del usuario: "continuá trabajando local todo lo que puedas", juego en el ws 10). Modo prueba con airport-coop.
+- 13:20 (2026-11-30) Corrida 192: pausa compartida verificada (pausa remota congela 10 s con aviso; START local llega al peer cada 2 s). Limitación: con el compañero en pausa START no abre el menú propio.
+- 13:25 (2026-11-30) Corrida 193: el clon del pedido de autoridad de un civil (scared_civvie_02, clave 64) aparece y SE VE. Mapa de claves de personajes: interfaz+0x436C, 36 lugares sin chequeo.
+- 13:35 (2026-11-30) AIMP_GHOST_OWN (avatar propio) en ghost.c + test_own; el usuario dejó el HDMI en el ws 10 ("te dejo en ws 10 tranquilo").
+- 13:50 (2026-11-30) Corrida 194: avatar propio (copia de scared_civvie_03) aparece con el compañero, camina, se oculta sin él, se recrea al recargar (FUN_007d0860 libera las claves). Por defecto. dist ae1d252d.
+- 14:00 (2026-11-30) Corrida 196: el mando virtual no pone ítems en la mano (safezone, hospital); el guardado por el último medikit corre con el detector. Tabla de acciones en 0x164F198.
+- 14:15 (2026-11-30) session.c sin falsas alarmas (niveles distintos = cargando, 10 s de gracia, cambio directo de entidad). dist 14b60899.
+- 14:10 (2026-11-30) Corrida 197: "usar" remoto aplicado por el avatar propio (Dave); pausa con el bit 0x1 congela sin desenfoque pero START tampoco abre el menú.
+- 14:20 (2026-11-30) Corrida 198: avatar propio en el Torrens = copia de Taylor, visible, sin comandos de scripts ni excepciones.
