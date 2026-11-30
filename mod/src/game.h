@@ -63,6 +63,12 @@ static const uint8_t AIMP_USE_HANDLER_S_PROLOGUE[10] __attribute__((unused)) = {
 #define CM_BLOCKS                 0x230 /* 0x22C relativo a la interfaz de spawn (CM+0x04), que es el this de SpawnCharacter */
 #define CM_BLOCK_SIZE             0x1D0
 #define CM_BLOCK_MAX              36    /* (0x4370 - 0x22C) / 0x1D0 */
+/* Mapa clave -> índice de bloque (FUN_007b1760, ECX = interfaz + 0x22C + 0x4140, asm de SpawnCharacter en 0x7d3b89..96):
+ * cantidad en +0x436C y pares (clave, índice) ordenados por clave desde +0x4370. Una clave nueva toma el índice que está
+ * después del último par, sin chequear el límite (36): 2026-11-30, avatar propio. Relativo a la interfaz de spawn
+ * (el this de SpawnCharacter, CM+0x04). */
+#define SC_KEYMAP_COUNT           0x436C
+#define SC_KEYMAP_PAIRS           0x4370
 #define BLOCK_AUTHORITY           0x4F  /* byte: 1 = autoritativo (la lógica corre acá) */
 #define BLOCK_CHARACTER           0x160 /* Character* */
 #define SREQ_POS                  0x50  /* float[3]: posición del spawn */

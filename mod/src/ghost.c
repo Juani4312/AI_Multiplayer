@@ -92,6 +92,19 @@ static int g_mode, g_state = G_OFF, g_from_key = -1, g_obs_logged, g_warned_npc,
  * se ata a una plaza de jugador (+0x4C = 0): un NPC propio, con el modelo de ese civil, que ningún guion maneja.
  * NOTES 2026-11-30 (03:50); sin probar en el juego. */
 static int g_from_type;
+/* AIMP_GHOST_OWN=1 (2026-11-30, corrida 193; pedido del usuario: "un modelo fijo para el otro jugador, que no se pise con
+ * otros NPC"). En la corrida 193 (aeropuerto) el pedido de autoridad de un civil clonado con una clave nueva (64), el
+ * mismo id con "AIMP" en el segundo dword y +0x4C = 0 dio un NPC nuevo, VISIBLE, con el modelo del civil
+ * ("Character: 6", tipo 6), estable y sin excepciones. Con esta opción (modo 3) el avatar es ese clon en vez de un NPC
+ * del nivel: ningún script lo maneja, así que no se pisa con la historia. Se clona el pedido de un NPC cargado y vivo
+ * de AIMP_GHOST_NPC_TYPE (mujer si hay), recién cuando el compañero está en el mismo nivel; si se va, el clon se oculta
+ * (NPC_SetInvisible) y queda quieto. Cada clon ocupa un lugar del mapa de claves de personajes (36, sin chequeo en el
+ * juego): solo se clona si después quedan AIMP_GHOST_OWN_RESERVE (8) libres para los NPC del nivel, con la menor clave
+ * libre desde 0x40. Si no se puede (sin pedido, sin lugar, no aparece en 5 s), se usa un NPC del nivel como antes. */
+enum { OWN_IDLE, OWN_WAIT, OWN_ACTIVE, OWN_FAILED };
+static int g_own, g_own_reserve = 8, g_own_state, g_own_made, g_own_away, g_own_logged;
+static uint32_t g_own_player, g_own_chr;
+static int64_t g_own_deadline;
 /* AIMP_GHOST_NPC_TYPE: tipos de NPC que sirven de avatar, en orden de preferencia (2026-11-30: "6,3"; en el Torrens los
  * civiles son de tipo 3 y no hay de tipo 6). */
 #define NPC_TYPES_MAX 8
@@ -633,6 +646,19 @@ int ghost_install(void)
      * AIMP_GHOST_NOAUTH=0/1 lo fuerza. */
     g_noauth = aimp_env_int(L"AIMP_GHOST_NOAUTH", g_mode == 3 && !g_walk);
     g_invincible = aimp_env_int(L"AIMP_GHOST_INVINCIBLE", 1);
+    g_own = g_mode == 3 ? aimp_env_int(L"AIMP_GHOST_OWN", 0) : 0;
+    g_own_reserve = aimp_env_int(L"AIMP_GHOST_OWN_RESERVE", 8);
+    if (g_own) {
+        if (!g_set_invisible) {
+            uint8_t pr[sizeof NPC_SET_INVISIBLE_PROLOGUE];
+            if (mem_read(g_aimp_exe + AIMP_RVA_NPC_SET_INVISIBLE, pr, sizeof pr) && aimp_code_cmp(pr, NPC_SET_INVISIBLE_PROLOGUE, sizeof pr) == 0)
+                g_set_invisible = (SetInvisibleFn)(void *)(g_aimp_exe + AIMP_RVA_NPC_SET_INVISIBLE);
+        }
+        log_printf("AIMP_GHOST_OWN=1: el avatar es un NPC propio (clon de un civil cargado de tipo %s%s), cuando el compañero está en "
+                   "el nivel; reserva de %d lugares de personaje para el nivel%s",
+                   g_npc_types_s, g_prefer_female ? ", mujer si hay" : "", g_own_reserve,
+                   g_set_invisible ? "" : " (NO se puede ocultar: no se reconoce FUN_0078b100)");
+    }
     static const char *const names[] = { "", "clon del jugador", "NPC existente y después clon", "solo NPC existente" };
     if (g_mode) {
         g_state = G_WAIT_PLAYER;
@@ -2003,6 +2029,187 @@ static void move_chr(const Chars *c, const AimpNet *net, uint32_t level, int64_t
     }
 }
 
+/* AIMP_GHOST_OWN: ¿el compañero está jugando en este nivel (datos de hace menos de 3 s)? */
+static int partner_here(const AimpNet *net, uint32_t level, int64_t now)
+{
+    return net && net->have_remote && (net->remote.flags & AIMP_FLAG_PLAYER) && net->remote.level == level &&
+           now - net->remote_at < 3 * g_freq;
+}
+
+/* Clona el pedido de autoridad de un NPC cargado (ver AIMP_GHOST_OWN, arriba). 1 si se pidió el clon. */
+static int own_clone(const Chars *c, int64_t now)
+{
+    if (!g_this || !g_sc_this) {
+        log_printf("GHOST: avatar propio: no se vio el spawn de autoridad o SpawnCharacter; se usa un NPC del nivel");
+        return 0;
+    }
+    uint32_t cnt = 0, keys[CM_BLOCK_MAX];
+    if (!mem_u32(g_sc_this + SC_KEYMAP_COUNT, &cnt) || cnt > CM_BLOCK_MAX) {
+        log_printf("GHOST: avatar propio: mapa de claves ilegible (cantidad %u en 0x%08x); se usa un NPC del nivel", cnt,
+                   (unsigned)(g_sc_this + SC_KEYMAP_COUNT));
+        return 0;
+    }
+    char ks[160];
+    size_t kl = 0;
+    ks[0] = 0;
+    for (uint32_t i = 0; i < cnt; i++) {
+        if (!mem_u32(g_sc_this + SC_KEYMAP_PAIRS + i * 8, &keys[i])) {
+            log_printf("GHOST: avatar propio: mapa de claves ilegible; se usa un NPC del nivel");
+            return 0;
+        }
+        if (kl + 12 < sizeof ks) {
+            aimp_snprintf(ks + kl, sizeof ks - kl, "%s%u", i ? "," : "", keys[i]);
+            while (ks[kl])
+                kl++;
+        }
+    }
+    if (cnt + 1 + (uint32_t)(g_own_reserve > 0 ? g_own_reserve : 0) > CM_BLOCK_MAX) {
+        log_printf("GHOST: avatar propio: el mapa de personajes tiene %u de %u lugares ocupados [%s] y hay que dejar %d libres; se usa "
+                   "un NPC del nivel",
+                   cnt, CM_BLOCK_MAX, ks, g_own_reserve);
+        return 0;
+    }
+    uint32_t key = 0x40;
+    for (int again = 1; again;) {
+        again = 0;
+        for (uint32_t i = 0; i < cnt; i++)
+            if (keys[i] == key) {
+                key++;
+                again = 1;
+            }
+    }
+    /* El pedido de un NPC vivo (esqueleto y salud: no el de un cadáver ni el de una cinemática) de los tipos de
+     * AIMP_GHOST_NPC_TYPE: mujer si hay, y si no el primer tipo de la lista. */
+    int best = -1, best_rank = 0, best_fem = 0;
+    uint32_t best_npc = 0, best_i = 0;
+    char best_sk[24] = "";
+    LONG total = g_nreq;
+    for (LONG k = total; k > 0 && k > total - MAX_REQS; k--) {
+        const uint8_t *r = g_req[(k - 1) % MAX_REQS];
+        uint32_t type = rd32(r + SREQ_TYPE);
+        int rank = -1;
+        for (int t = 0; t < g_n_npc_types; t++)
+            if ((int)type == g_npc_types[t]) {
+                rank = t;
+                break;
+            }
+        if (rank < 0 || r[SREQ_PLAYER_FLAG] || aimp_memcmp(r + SREQ_COMPOSITE, "CUTSCENE", 9) == 0)
+            continue;
+        for (uint32_t i = 0; i < c->nnpc; i++) {
+            uint8_t id[8];
+            char sk[24];
+            uint16_t hp = 0;
+            if (!c->npc[i] || !mem_read(c->npc[i] + CHR_ID, id, 8) || aimp_memcmp(id, r + SREQ_ID, 8) != 0)
+                continue;
+            if (!chr_skeleton(c->npc[i], sk, sizeof sk) || !mem_read(c->npc[i] + CHR_HEALTH, &hp, 2) || !hp)
+                break;
+            int fem = g_prefer_female && aimp_memcmp(sk, "FEMALE", 6) == 0;
+            if (best < 0 || (fem && !best_fem) || (fem == best_fem && rank < best_rank)) {
+                best = (int)((k - 1) % MAX_REQS);
+                best_rank = rank;
+                best_fem = fem;
+                best_npc = c->npc[i];
+                best_i = i;
+                aimp_snprintf(best_sk, sizeof best_sk, "%s", sk);
+            }
+            break;
+        }
+    }
+    if (best < 0) {
+        log_printf("GHOST: avatar propio: no hay ningún NPC cargado y vivo de tipo %s con su pedido de spawn a la vista; se usa un "
+                   "NPC del nivel",
+                   g_npc_types_s);
+        return 0;
+    }
+    char nm[33] = "", id_old[17], id_new[17];
+    mem_cstr(best_npc + 0x10, nm, sizeof nm);
+    aimp_memset(g_clone, 0, sizeof g_clone);
+    aimp_memcpy(g_clone, g_req[best], SPAWN_REQ_SIZE);
+    uint32_t old_key = rd32(g_clone + SREQ_KEY), id1 = 0x504D4941u + (uint32_t)g_own_made; /* "AIMP" */
+    id_str(id_old, g_clone + SREQ_ID);
+    aimp_memcpy(g_clone + SREQ_KEY, &key, 4);
+    aimp_memcpy(g_clone + SREQ_KEY2, &key, 4);
+    aimp_memcpy(g_clone + SREQ_ID + 4, &id1, 4);
+    id_str(id_new, g_clone + SREQ_ID);
+    g_nbefore = 0;
+    for (uint32_t i = 0; i < c->npl; i++)
+        g_before[g_nbefore++] = c->pl[i];
+    for (uint32_t i = 0; i < c->nnpc; i++)
+        g_before[g_nbefore++] = c->npc[i];
+    g_own_made++;
+    log_printf("GHOST: avatar propio: se clona el pedido de NPCs[%u] \"%s\" (tipo %u, %s) con la clave %u (antes %u; mapa: %u de %u "
+               "[%s]), id %s -> %s",
+               best_i, nm, rd32(g_clone + SREQ_TYPE), best_sk, key, old_key, cnt, CM_BLOCK_MAX, ks, id_old, id_new);
+    g_auth_orig((void *)g_this, NULL, g_clone, 0);
+    g_own_deadline = now + 5 * g_freq;
+    return 1;
+}
+
+/* Modo 3 con AIMP_GHOST_OWN, sin avatar elegido. 1 = lo maneja el avatar propio (esperando al compañero o al clon, o
+ * recién elegido); 0 = elegir un NPC del nivel como antes. */
+static int own_step(const Chars *c, const AimpNet *net, uint32_t level, int64_t now)
+{
+    if (g_own_player != g_player) { /* nivel nuevo o partida recargada */
+        g_own_player = g_player;
+        g_own_state = OWN_IDLE;
+        g_own_chr = 0;
+        g_own_logged = 0;
+    }
+    switch (g_own_state) {
+    case OWN_IDLE:
+        if (!partner_here(net, level, now)) {
+            if (!g_own_logged) {
+                log_printf("GHOST: avatar propio: se crea cuando el compañero esté en este nivel");
+                g_own_logged = 1;
+            }
+            return 1;
+        }
+        if (now - g_last_pick < g_freq)
+            return 1;
+        g_last_pick = now;
+        if (own_clone(c, now)) {
+            g_own_state = OWN_WAIT;
+            return 1;
+        }
+        g_own_state = OWN_FAILED;
+        return 0;
+    case OWN_WAIT:
+        for (uint32_t i = 0; i < c->nnpc; i++)
+            if (c->npc[i] && !was_before(c->npc[i])) {
+                describe("apareció el avatar propio", c->npc[i], "NPCs", i);
+                g_own_chr = c->npc[i];
+                g_own_state = OWN_ACTIVE;
+                g_own_away = 0;
+                if (!g_chosen_once)
+                    g_t0 = now;
+                g_chosen_once = 1;
+                start_moving(g_own_chr, now);
+                return 1;
+            }
+        if (now > g_own_deadline) {
+            log_printf("GHOST: avatar propio: en 5 s no apareció (%u jugadores, %u NPCs, %u pendientes); se usa un NPC del nivel", c->npl,
+                       c->nnpc, c->npend);
+            g_own_state = OWN_FAILED;
+            return 0;
+        }
+        return 1;
+    case OWN_ACTIVE: { /* el avatar propio se perdió: lo soltó un script o el juego lo sacó */
+        uint32_t idx;
+        if (g_own_chr && !was_released(g_own_chr) && find_chr(c, g_own_chr, &idx)) {
+            start_moving(g_own_chr, now);
+            return 1;
+        }
+        log_printf("GHOST: avatar propio 0x%08x perdido (%s); se usa un NPC del nivel", g_own_chr,
+                   g_own_chr && was_released(g_own_chr) ? "lo tomó un script" : "ya no está");
+        g_own_chr = 0;
+        g_own_state = OWN_FAILED;
+        return 0;
+    }
+    default:
+        return 0;
+    }
+}
+
 int ghost_enabled(void) { return g_mode != 0; }
 
 uint32_t ghost_avatar(void) { return g_mode && (g_state == G_NPC || g_state == G_ACTIVE) ? g_chr : 0; }
@@ -2066,12 +2273,16 @@ void ghost_frame(int64_t now, const AimpNet *net, uint32_t level)
         g_release_chr = 0;
     }
     release_for_script(now);
-    if (g_set_invisible && g_chr && (g_hidden != g_remote_downed || g_hidden_chr != g_chr)) {
-        g_set_invisible((void *)g_chr, NULL, (uint32_t)g_remote_downed);
+    /* AIMP_GHOST_OWN: sin el compañero en el nivel, el avatar propio queda oculto y quieto */
+    int own_away = g_own && g_chr && g_chr == g_own_chr && !partner_here(net, level, now);
+    int hide = (g_downed_hide && g_remote_downed) || own_away;
+    if (g_set_invisible && g_chr && (g_hidden != hide || g_hidden_chr != g_chr)) {
+        g_set_invisible((void *)g_chr, NULL, (uint32_t)hide);
         uint8_t f = 0;
         mem_u8(g_chr + 0x2D9, &f);
-        log_printf("GHOST: avatar 0x%08x %s (NPC_SetInvisible, +0x2D9 = %u)", g_chr, g_remote_downed ? "oculto: el otro está caído" : "visible", f);
-        g_hidden = g_remote_downed;
+        log_printf("GHOST: avatar 0x%08x %s (NPC_SetInvisible, +0x2D9 = %u)", g_chr,
+                   !hide ? "visible" : own_away ? "oculto: el compañero no está en el nivel" : "oculto: el otro está caído", f);
+        g_hidden = hide;
         g_hidden_chr = g_chr;
     }
     switch (g_state) {
@@ -2090,13 +2301,27 @@ void ghost_frame(int64_t now, const AimpNet *net, uint32_t level)
         } else {
             g_state = G_NPC;
             g_last_pick = now;
-            pick_npc(&c, now);
+            if (g_own)
+                g_last_pick = now - g_freq; /* AIMP_GHOST_OWN: own_step en el próximo frame, sin tomar un NPC del nivel */
+            else
+                pick_npc(&c, now);
         }
         break;
     case G_NPC:
-        if (g_chr)
+        if (g_chr && own_away) {
+            if (!g_own_away)
+                log_printf("GHOST: avatar propio 0x%08x: el compañero no está en el nivel; queda oculto y quieto", g_chr);
+            g_own_away = 1;
+        } else if (g_chr) {
+            if (g_own_away && g_chr == g_own_chr) {
+                log_printf("GHOST: avatar propio 0x%08x: volvió el compañero", g_chr);
+                g_own_away = 0;
+                start_moving(g_chr, now); /* desde cero: primer teletransporte a donde está */
+            }
             move_chr(&c, net, level, now);
-        else if (now - g_last_pick >= g_freq) {
+        } else if (g_own && own_step(&c, net, level, now)) {
+            /* avatar propio: esperando al compañero o al clon, o recién elegido */
+        } else if (now - g_last_pick >= g_freq) {
             g_last_pick = now;
             pick_npc(&c, now);
         }

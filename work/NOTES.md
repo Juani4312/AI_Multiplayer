@@ -1352,3 +1352,30 @@ Pedido del usuario: "investigar lo de los modelos 3D para tener uno fijo en el j
 - Decompilado de hoy: `RequestCharacter` saca un `Character` libre de un pool circular (`DAT_016f334c`, índice `DAT_016f3354 % DAT_016f3350`; si el slot está vacío devuelve nulo), le copia el nombre (`+0x10`, o `"Character: %d"`) y arma el modelo con `FUN_006ad740`, que pide el recurso por la interfaz de `FUN_00a2adc0()` (`vf+0xC`) y crea 8 componentes (`+0x210..+0x22C`). O sea: hacen falta **un slot libre en el pool** y **el recurso de la clave** ya cargado.
 - **Experimento propuesto** (corrida en el juego, workspace 10 visible): pedir por `SpawnCharacter` un personaje con la **clave de un NPC que ya existe** (su recurso está cargado), en un lugar fuera de la vista, con la definición `INNOCENT` y sin composite de script (que ningún script lo maneje). Si aparece: es el avatar propio (se puede preferir el esqueleto `FEMALENPC` eligiendo la clave de una mujer). Mirar antes cuántos slots tiene el pool (`DAT_016f3350`) y cuántos hay libres, para no dejar al nivel sin lugar para sus NPC.
 - Para que tenga animaciones propias (correr, agacharse) ya hay piezas: `MOVE_TOWARDS` en el controlador de scripts, `PLAY_ANIMATION` de poses (hallazgo 20).
+
+## 2026-11-30 (13:20) — Pausa compartida verificada en el juego (corrida 192, DLL `4b77a253`)
+
+- Montaje: `mode.sh test airport-coop` con la cfg de host de `mod/dist` + memsrv y mando virtual; juego en el workspace 10 (HDMI, 75 Hz); `aimp_peer.py --join 127.0.0.1:47811 --level 8 --replay 0.2 --event 20:13:01000000 --event 30:13:00000000 --record-events`.
+- **Pausa del compañero:** a los 95,68 s (20 s después de aparecer la jugadora) `PAUSA: el compañero puso pausa (pedido +0xD |= 1)`; el juego se congela con el desenfoque y el aviso **"YOUR PARTNER PAUSED THE GAME"** (`tmp/screenshots/20261130-192-pausa-remota.png`; el aviso se ve con el juego en pausa). El contador de simulación que recibe el peer (`sim`) quedó en 1402 de los 35,5 s a los 45,5 s del peer: 10 s exactos. A los 105,67 s `el compañero volvió: se reanuda (pedido +0xD |= 2)`.
+- **Pausa local:** START del mando virtual a los 115,70 s → `pausa local (palabra 0x00000401): se le avisa al compañero`; el peer recibió `tipo 13` = `01000000` a los 40,04 s, 42,05, 44,05 y 46,05 (cada 2 s) y `00000000` a los 47,04 s al salir con B (122,69 s). Menú de pausa normal (`20261130-192-start-host.png`).
+- La palabra de pausa jugando vale `0x00000008` al principio (otro bit, no es pausa) y `0` después: el mod solo mira `0x401`.
+- **Limitación (corrida 192b):** con la pausa del compañero puesta, START no abre el menú de pausa propio (el juego lo ignora mientras está en pausa): el que no pausó no puede entrar a su menú hasta que el otro vuelva. Menor; no se toca.
+- Logs: `tmp/aimp-192.log`, `tmp/peer192.log`, `tmp/peer192b.log`.
+
+## 2026-11-30 (13:25) — Modelo propio para el avatar: el clon de un civil se ve (corrida 193)
+
+- Cfg: `AIMP_NET=host`, `AIMP_GHOST=1`, `AIMP_GHOST_CLONE_AUTH=1`, `AIMP_GHOST_FROM_TYPE=6` (commit `c15be57`), partida del aeropuerto, peer con `--replay 0.2 --offset=-2.17,0,-1.25`.
+- A los 71,57 s (8 s después de aparecer la jugadora) se clonó el **pedido de autoridad** de `scared_civvie_02` (clave 4 → 64, id `1c3460b3f932d4d5` → `1c3460b341494d50`, `+0x4C = 0`, `+0x48 = 0x4149`): el juego lo pasó solo por `SpawnCharacter` (71,61 s, `clave 64/0 tipo 6`) y a los 71,62 s **apareció `NPCs[5] = "Character: 6"`** (tipo 6, sin controlador de jugador). Invencible, teletransportado cada frame al compañero. **Sin excepciones** en 90 s.
+- **Se ve**, con el modelo completo del civil: `tmp/screenshots/20261130-193-hall.png` (la cara, de cerca) y `20261130-193-hall2.png` (los tres civiles y el clon, el del centro, igual a `scared_civvie_02`). Para verlo hubo que sacar a la jugadora de la esclusa (`memsrv TP -89.19 15.78 27.86`): en la esclusa el clon quedaba detrás de la pared.
+- Personajes después: `scared_civvie_01` (mujer), `crowbar_corpse`, `scared_civvie_03`, `scared_civvie_02`, `AXEL`, `Character: 6`. El pedido 2 (`CUTSCENE`, tipo 6) es el del cadáver.
+- El nombre sale vacío en el pedido (`""`): `RequestCharacter` le pone `"Character: %d"`. `+0x48` del pedido original es 0.
+- **Mapa de claves** (asm de `SpawnCharacter`, `0x7d3b89`–`0x7d3b96`: `lea ebp,[ebx+0x22c]`, `lea ecx,[ebp+0x4140]`, `call 0x7b1760`): `FUN_007b1760` es un mapa ordenado (clave, índice de bloque) con la cantidad en `interfaz+0x436C` y los pares desde `+0x4370`; una clave nueva toma el índice que sigue al último par **sin chequear el límite** (36 bloques de 0x1D0 entre `+0x22C` y `+0x436C`). Cada clon ocupa un lugar; con 36 se corrompería memoria.
+- `do_spawn_auth` leía las plazas de jugador en `this+0x34` y salía basura (`0xcdcdcdcd`): en `SpawnCharacter` es `**(this+0x30)` (`+0xAC0`/`+0xAC4`); la nota de la corrida 41 era relativa al CharacterManager. Solo afecta al log del clon de la jugadora.
+
+**Hecho: `AIMP_GHOST_OWN=1` (modo 3; `ghost.c`, `test_own`).** El avatar pasa a ser un clon propio en vez de un NPC del nivel:
+- se crea recién cuando el compañero está en el mismo nivel (datos de hace menos de 3 s); mientras tanto no se toma ningún NPC;
+- se clona el pedido de autoridad (anillo de los últimos 32) de un NPC **cargado y vivo** (esqueleto y salud; no `CUTSCENE`) de `AIMP_GHOST_NPC_TYPE`, mujer si hay; misma vía que la corrida 193 pero con `+0x48`/`+0x4C` como estaban (0);
+- clave: la menor libre desde `0x40` según el mapa; solo si después quedan `AIMP_GHOST_OWN_RESERVE` (8) lugares libres para el nivel;
+- el clon pasa por la caminata y el títere como cualquier avatar (invencible, `MOVE_TOWARDS`, poses);
+- si el compañero se va del nivel o deja de mandar datos: oculto (`NPC_SetInvisible`) y quieto; al volver, visible y desde cero;
+- si no se puede (sin pedido, sin lugar, no aparece en 5 s, o lo toma un script): un NPC del nivel como antes.
