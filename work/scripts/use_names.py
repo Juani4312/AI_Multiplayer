@@ -21,7 +21,8 @@ def main():
     if len(sys.argv) != 3:
         sys.exit(__doc__)
     log, dump = sys.argv[1], sys.argv[2]
-    rx = re.compile(r"SYNC (uso local \d+|: aplicando uso remoto \(evento \d+\)).*?objetivo ([0-9a-f]{16})")
+    # "SYNC uso local N: ..." y "SYNC: aplicando uso remoto (evento N): ..." (sin espacio después de SYNC; 2026-11-30)
+    rx = re.compile(r"SYNC(?: (uso local \d+)|: (aplicando uso remoto \(evento \d+\))).*?objetivo ([0-9a-f]{16})")
     want = {}
     order = []
     with open(log, errors="replace") as f:
@@ -29,11 +30,11 @@ def main():
             m = rx.search(line)
             if not m:
                 continue
-            t = m.group(2)
+            t = m.group(3)
             key = (le(t[:8]), le(t[8:]))
             if key not in want:
                 want[key] = None
-            order.append((line[:13].strip(), m.group(1), t, key))
+            order.append((line[:13].strip(), m.group(1) or m.group(2), t, key))
     op = gzip.open if dump.endswith(".gz") else open
     with op(dump, "rt", encoding="utf-8") as f:
         for line in f:
