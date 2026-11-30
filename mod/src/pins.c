@@ -73,6 +73,7 @@
  */
 #include "death.h"
 #include "pins.h"
+#include "tvf_player.h"
 #include "game.h"
 #include "hook.h"
 #include "log.h"
@@ -235,6 +236,13 @@ static void pend_push(const PinEvt *p, uint32_t level, uint32_t seq)
 #define ZONE_TYPE 0x2F3EFAD3u /* PlayerTriggerBox */
 #define ZONE_IN 0xAF66AD73u   /* on_entered */
 #define ZONE_OUT 0xB357F479u  /* on_exited */
+/* TriggerVolumeFilter (2026-11-30, pedido del usuario: "las interacciones con npcs y todo también que las triggeree el
+ * primero en llegar"): volúmenes con filtro (2073 de 8713 en todos los niveles filtran FilterIsAPlayer y muchos de los
+ * FilterAnd lo combinan). on_event_entered / on_event_exited, con los mismos flags que la zona (11/12). Su "triggered"
+ * (0ff02876) no tiene links en ninguno de los 8713 del volcado: no se sincroniza. */
+#define TVF_TYPE 0xF86133D4u
+#define TVF_IN 0x98678B2Bu  /* on_event_entered */
+#define TVF_OUT 0x4DACE76Au /* on_event_exited */
 typedef struct {
     uint32_t pid, type, eid, mfl_in, mfl_out;
     uint8_t used, in_local, in_remote, fired;
@@ -256,7 +264,30 @@ static ZoneChg g_zq[OUT_MAX];        /* cambios de presencia del host, para el t
 static uint32_t g_nzq, g_zq_drop;
 static uint32_t g_n_zone_fired, g_n_zone_wait, g_n_zone_remote, g_n_zone_pass;
 
-static int zone_is(uint32_t type, uint32_t pin) { return type == ZONE_TYPE && (pin == ZONE_IN || pin == ZONE_OUT); }
+/* Solo los TriggerVolumeFilter cuyo filtro exige a la jugadora (tvf_player.h, generado de los volcados): los que filtran
+ * NPCs o al Alien siguen siendo del host. Un volumen de NPC (la radio: on_event_entered>NPC_SuspiciousItem.enter) usa
+ * el personaje que entró, que viaja en el mensaje: reinyectado con una plantilla sería otro NPC. */
+static int tvf_player(uint32_t eid)
+{
+    int lo = 0, hi = (int)(sizeof k_tvf_player / sizeof k_tvf_player[0]) - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2;
+        if (k_tvf_player[mid] == eid)
+            return 1;
+        if (k_tvf_player[mid] < eid)
+            lo = mid + 1;
+        else
+            hi = mid - 1;
+    }
+    return 0;
+}
+static int zone_is(uint32_t type, uint32_t pin, uint32_t eid)
+{
+    return (type == ZONE_TYPE && (pin == ZONE_IN || pin == ZONE_OUT)) ||
+           (type == TVF_TYPE && (pin == TVF_IN || pin == TVF_OUT) && tvf_player(eid));
+}
+static int zone_pin_in(uint32_t pin) { return pin == ZONE_IN || pin == TVF_IN; }
+static uint32_t zone_pin(uint32_t type, int in) { return type == TVF_TYPE ? (in ? TVF_IN : TVF_OUT) : (in ? ZONE_IN : ZONE_OUT); }
 
 static Zone *zone_get(uint32_t pid, int create)
 {
@@ -313,7 +344,7 @@ static const char *zone_where(int in, int seen) { return in ? "adentro" : seen ?
 /* Host, thread principal: dispara el pin de la zona acá (inyectado, con reintento) y lo manda al cliente. */
 static void zone_apply(Zone *z, int in, const char *why)
 {
-    uint32_t pin = in ? ZONE_IN : ZONE_OUT;
+    uint32_t pin = zone_pin(z->type ? z->type : ZONE_TYPE, in);
     uint32_t mfl = in ? (z->mfl_in ? z->mfl_in : 0x11000000u) : (z->mfl_out ? z->mfl_out : 0x12000000u);
     PinEvt p = { z->pid, pin, z->type ? z->type : ZONE_TYPE, z->eid, mfl };
     z->fired = (uint8_t)in;
@@ -361,6 +392,20 @@ static void zone_eval(Zone *z, const char *why)
     }
 }
 
+/* Host, AIMP_SYNC_PINS_ZONES=1: ¿el disparo natural del host puede pasar tal cual? Al entrar, si la zona no estaba
+ * disparada (es el primero); al salir, si estaba disparada y el cliente no está adentro (es el último). Así el natural
+ * conserva su mensaje (quién entró) en vez de reinyectarse con una plantilla. Solo en el thread principal (la tabla de
+ * zonas es de ese thread); en otro, como antes (se bloquea y decide zones_frame). */
+static int zone_host_natural_ok(uint32_t pid, int in)
+{
+    if (g_zone_mode == 2 || GetCurrentThreadId() != g_aimp_main_tid)
+        return 0;
+    Zone *z = zone_get(pid, 0);
+    if (in)
+        return !z || !z->fired;
+    return z && z->fired && !z->in_remote;
+}
+
 /* Host, thread principal: cambios de presencia del host y de quién cuenta. */
 static void zones_frame(void)
 {
@@ -376,7 +421,7 @@ static void zones_frame(void)
     if (drop)
         log_printf("ZONA: %u cambios de presencia perdidos (cola llena)", drop);
     for (uint32_t i = 0; i < n; i++) {
-        int in = tmp[i].p.pin == ZONE_IN;
+        int in = zone_pin_in(tmp[i].p.pin);
         Zone *z = zone_get(tmp[i].p.pid, 1);
         if (!z) {
             /* Tabla llena: el disparo natural se bloqueó; se aplica tal cual para no perderlo. */
@@ -401,6 +446,11 @@ static void zones_frame(void)
             z->fired = (uint8_t)in;
             z->seen_local = (uint8_t)in;
             g_n_zone_pass++;
+            if (g_z_cr == 1 && g_zone_lines < 3000) { /* con compañero: el host fue el primero (o el último que sale) */
+                g_zone_lines++;
+                log_printf("ZONA pid %08x: %s en las dos máquinas, natural del host (%s; cliente %s)", z->pid, in ? "ENTRÓ EL PRIMERO" : "SALIERON",
+                           in ? "el host entró" : "el host salió", z->in_remote ? "adentro" : "afuera");
+            }
         } else
             zone_eval(z, in ? "el host entró" : "el host salió");
     }
@@ -434,7 +484,7 @@ void pins_zone_event(const AimpEvt *e)
     }
     PinEvt pe;
     aimp_memcpy(&pe, e->data, sizeof pe);
-    if (!zone_is(pe.type, pe.pin)) {
+    if (!zone_is(pe.type, pe.pin, pe.eid)) {
         log_printf("ZONA: evento %u ignorado (tipo %08x pin %08x)", e->seq, pe.type, pe.pin);
         return;
     }
@@ -450,7 +500,7 @@ void pins_zone_event(const AimpEvt *e)
         log_printf("ZONA: tabla llena (%u zonas): se ignora el evento %u", g_nzone, e->seq);
         return;
     }
-    int in = pe.pin == ZONE_IN;
+    int in = zone_pin_in(pe.pin);
     if (!z->type) {
         z->type = pe.type;
         z->eid = pe.eid;
@@ -689,15 +739,17 @@ static int note(uint32_t ent, void *ctx, const uint32_t *pinp, void *msg, double
     if (pin == 0x5BACEF5Du && vt && (vt - (uint32_t)g_aimp_exe == 0x00E51880u || vt - (uint32_t)g_aimp_exe == 0x00E514E8u))
         death_note_checkpoint();
     int block = 0, send = 0, zone = 0, zpass = 0;
-    if (g_sync && g_zones_on && outer && !injected && zone_is(type, pin)) {
+    if (g_sync && g_zones_on && outer && !injected && zone_is(type, pin, eid)) {
         /* Zona del jugador: la deciden todos los vivos (zones_*). */
         zone = g_sync;
         if (g_sync == 2)
             block = 1; /* el cliente se lo avisa al host y aplica lo que él decida */
         else if ((zpass = !zone_partner_counts()) != 0)
             send = 1; /* host sin compañero que cuente: como sin coop, y se manda */
+        else if ((zpass = zone_host_natural_ok(pid, zone_pin_in(pin))) != 0)
+            send = 1; /* el primero (o el último que sale) es el host: pasa el natural, con su mensaje, y se manda */
         else
-            block = 1; /* host: espera a que estén todos */
+            block = 1; /* host: espera a que estén todos, o ya estaba disparada */
     } else if (g_sync && outer && !injected && rule_match(type, pin)) {
         if (g_sync == 2)
             block = 1;
@@ -932,7 +984,9 @@ static int parse_pairs(const char *s, uint32_t *a, uint32_t *b)
     return n;
 }
 
-static const char k_default_rules[] = "2f3efad3:af66ad73,2f3efad3:b357f479,f86133d4:98678b2b,f86133d4:4dace76a,f86133d4:0ff02876";
+/* Con AIMP_SYNC_PINS_ZONES != 0 estos pines van por las zonas (el primero que llega); las reglas quedan para el modo 0
+ * (solo el host). El "triggered" de los TriggerVolumeFilter salió (2026-11-30): no tiene links en ningún nivel. */
+static const char k_default_rules[] = "2f3efad3:af66ad73,2f3efad3:b357f479,f86133d4:98678b2b,f86133d4:4dace76a";
 
 int pins_install_at(void *target, AimpNet *net)
 {
@@ -1021,8 +1075,8 @@ int pins_install_at(void *target, AimpNet *net)
         g_zone_mode = aimp_env_int(L"AIMP_SYNC_PINS_ZONES", 1);
         g_zones_on = g_zone_mode != 0;
         log_printf("AIMP_SYNC_PINS_ZONES=%d: %s", g_zone_mode,
-                   g_zone_mode == 1 ? "las zonas del jugador (PlayerTriggerBox) las dispara el primero que entra, en las dos máquinas; salen cuando no queda nadie adentro"
-                   : g_zone_mode == 2 ? "las zonas del jugador (PlayerTriggerBox) esperan a que pasen todos los jugadores vivos (no hace falta a la vez); con uno solo vivo, avanza solo"
+                   g_zone_mode == 1 ? "las zonas del jugador (PlayerTriggerBox y TriggerVolumeFilter) las dispara el primero que entra, en las dos máquinas; salen cuando no queda nadie adentro"
+                   : g_zone_mode == 2 ? "las zonas del jugador (PlayerTriggerBox y TriggerVolumeFilter) esperan a que pasen todos los jugadores vivos (no hace falta a la vez); con uno solo vivo, avanza solo"
                               : "las zonas del jugador las decide solo el host");
         if (!net || !net->mode)
             log_printf("AIMP_SYNC_PINS=1 sin red (AIMP_NET): no se sincroniza nada");
@@ -1612,7 +1666,7 @@ static void sync_frame_pins(uint32_t level)
             if (tmp[sent].kind == AIMP_EVT_ZONE) {
                 if (g_zone_lines < 3000) {
                     g_zone_lines++;
-                    log_printf("ZONA al host: %s pid %08x (id %08x, nivel %u)", pe->pin == ZONE_IN ? "entré a" : "salí de", pe->pid,
+                    log_printf("ZONA al host: %s pid %08x (id %08x, nivel %u)", zone_pin_in(pe->pin) ? "entré a" : "salí de", pe->pid,
                                pe->eid, level);
                 }
             } else if (g_sync_lines < 400) {

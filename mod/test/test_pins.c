@@ -647,10 +647,10 @@ int main(void)
     pins_frame(qn.QuadPart, 16);
     c0 = g_calls;
     g_fire(ent2, NULL, ctx2, &on_entered, msg2, 0.0, 0);
-    CHECK(g_calls == c0, "host con el compañero vivo: su on_entered natural se bloquea (lo dispara el mod)");
+    CHECK(g_calls == c0 + 1, "entra el host primero: su on_entered natural pasa tal cual (con su mensaje)");
     pins_frame(qn.QuadPart, 16);
-    CHECK(g_calls == c0 + 1 && g_last_pin == on_entered && out_has(&net, AIMP_EVT_PIN, pid2, on_entered),
-          "entra el host primero: on_entered en las dos máquinas sin esperar al cliente");
+    CHECK(g_calls == c0 + 1 && out_has(&net, AIMP_EVT_PIN, pid2, on_entered),
+          "y se manda al cliente, sin reinyectarlo en el host");
     memset(net.out_left, 0, sizeof net.out_left);
     memcpy(zev.data, zin, sizeof zin);
     zev.level = 16;
@@ -660,7 +660,7 @@ int main(void)
     CHECK(g_calls == c0 + 1 && out_count(&net, AIMP_EVT_PIN) == 0, "entra el cliente: ya estaba disparada, no se repite");
     g_fire(ent2, NULL, ctx2, &on_exited, msg2, 0.0, 0);
     pins_frame(qn.QuadPart, 16);
-    CHECK(g_calls == c0 + 1 && out_count(&net, AIMP_EVT_PIN) == 0, "sale el host con el cliente adentro: sigue adentro");
+    CHECK(g_calls == c0 + 1 && out_count(&net, AIMP_EVT_PIN) == 0, "sale el host con el cliente adentro: su natural se bloquea y sigue adentro");
     memcpy(zev.data, zout, sizeof zout);
     zev.seq = 51;
     pins_zone_event(&zev);
@@ -675,15 +675,74 @@ int main(void)
     CHECK(g_calls == c0 + 3 && g_last_pin == on_entered && out_has(&net, AIMP_EVT_PIN, pid2, on_entered),
           "entra el cliente primero: el host la dispara en las dos máquinas");
     memset(net.out_left, 0, sizeof net.out_left);
+    printf("[TriggerVolumeFilter, AIMP_SYNC_PINS_ZONES=1: también el primero que entra]\n");
+    {
+        static const uint32_t tvf_in = 0x98678b2b, tvf_out = 0x4dace76a, tvf_trig = 0x0ff02876;
+        uint8_t *outer4 = obj(0x100), *ent4 = outer4 + 0x18, *h4 = obj(0x10);
+        putp(ent4, 0, img + 0x00E39EF8);
+        put32(outer4, 0xC, 0xb993d3b8); /* Boombox/TriggerVolumeFilter_2: FilterIsAPlayer (tvf_player.h) */
+        put32(outer4, 0x10, 0xf86133d4);
+        putp(outer4, 8, hp);
+        putp(h4, 0xC, outer4);
+        void *ctx4 = obj(4);
+        putp(ctx4, 0, h4);
+        uint32_t pid4 = hash2(hash2(0x811C9DC5u, 0xb993d3b8), 0x11111111);
+        c0 = g_calls;
+        g_fire(ent4, NULL, ctx4, &tvf_in, msg2, 0.0, 0);
+        CHECK(g_calls == c0 + 1 && g_last_this == (uint32_t)(uintptr_t)ent4 && g_last_pin == tvf_in,
+              "entra el host primero al volumen de jugadora: el natural pasa");
+        pins_frame(qn.QuadPart, 16);
+        CHECK(g_calls == c0 + 1 && out_has(&net, AIMP_EVT_PIN, pid4, tvf_in), "y se manda al cliente");
+        memset(net.out_left, 0, sizeof net.out_left);
+        g_fire(ent4, NULL, ctx4, &tvf_trig, msg2, 0.0, 0);
+        pins_frame(qn.QuadPart, 16);
+        CHECK(g_calls == c0 + 2 && out_count(&net, AIMP_EVT_PIN) == 0, "el triggered del volumen pasa natural y no se manda");
+        g_fire(ent4, NULL, ctx4, &tvf_out, msg2, 0.0, 0);
+        pins_frame(qn.QuadPart, 16);
+        CHECK(g_calls == c0 + 3 && g_last_pin == tvf_out && out_has(&net, AIMP_EVT_PIN, pid4, tvf_out),
+              "sale el host y no queda nadie: su natural pasa y se manda");
+        /* Un volumen de NPC (el de la radio que atrae NPCs, id 7608688e) no es zona: sigue siendo del host. */
+        uint8_t *outer5 = obj(0x100), *ent5 = outer5 + 0x18, *h5 = obj(0x10);
+        putp(ent5, 0, img + 0x00E39EF8);
+        put32(outer5, 0xC, 0x7608688e);
+        put32(outer5, 0x10, 0xf86133d4);
+        putp(outer5, 8, hp);
+        putp(h5, 0xC, outer5);
+        void *ctx5 = obj(4);
+        putp(ctx5, 0, h5);
+        memset(net.out_left, 0, sizeof net.out_left);
+        c0 = g_calls;
+        g_fire(ent5, NULL, ctx5, &tvf_in, msg2, 0.0, 0);
+        pins_frame(qn.QuadPart, 16);
+        CHECK(g_calls == c0 + 1 && out_count(&net, AIMP_EVT_PIN) == 1 && out_count(&net, AIMP_EVT_ZONE) == 0,
+              "volumen de NPC en el host: pasa y se manda como antes (no es zona)");
+        pins_test_role(2);
+        memset(net.out_left, 0, sizeof net.out_left);
+        c0 = g_calls;
+        g_fire(ent5, NULL, ctx5, &tvf_in, msg2, 0.0, 0);
+        pins_frame(qn.QuadPart, 16);
+        CHECK(g_calls == c0 && out_count(&net, AIMP_EVT_ZONE) == 0, "volumen de NPC en el cliente: se bloquea (lo decide el host)");
+        pins_test_role(1);
+        memset(net.out_left, 0, sizeof net.out_left);
+        pins_test_role(2);
+        c0 = g_calls;
+        g_fire(ent4, NULL, ctx4, &tvf_in, msg2, 0.0, 0);
+        pins_frame(qn.QuadPart, 16);
+        CHECK(g_calls == c0 && out_has(&net, AIMP_EVT_ZONE, pid4, tvf_in),
+              "cliente: su on_event_entered se bloquea y sale como presencia hacia el host");
+        memset(net.out_left, 0, sizeof net.out_left);
+        pins_test_role(1);
+    }
     log = read_log();
     if (log) {
         expect_n(log, "AIMP_SYNC_PINS_ZONES=1: las zonas del jugador", 1);
-        expect_n(log, "ZONA al host: entré a pid", 2); /* el bloqueado y el que se dispara en cadena (natural: presencia real) */
+        expect_n(log, "ZONA al host: entré a pid", 3); /* el bloqueado y el que se dispara en cadena (natural: presencia real) */
         expect_n(log, "espera a todos (el host entró; host adentro, cliente afuera)", 3);
         expect_n(log, "espera a todos (el host salió; host pasó, cliente afuera)", 1);
         expect_n(log, ": ENTRARON en las dos máquinas (el cliente entró; host adentro, cliente adentro)", 1);
         expect_n(log, "sigue adentro mientras quede alguien (el cliente salió; host adentro, cliente afuera)", 1);
         expect_n(log, ": SALIERON en las dos máquinas (el host salió; host afuera, cliente afuera)", 1);
+        expect_n(log, ": SALIERON en las dos máquinas, natural del host (el host salió; cliente afuera)", 1); /* el volumen */
         expect_n(log, ": ENTRARON en las dos máquinas (el cliente entró; host pasó, cliente adentro)", 1);
         expect_n(log, ": ENTRARON en las dos máquinas (el cliente entró; host afuera, cliente adentro)", 1);
         expect_n(log, "ZONA: cuentan host sí, compañero no (caído): se recalculan las zonas", 1);
@@ -692,8 +751,8 @@ int main(void)
         expect_n(log, "del cliente en otro nivel (17, acá 16): se ignora", 1);
         expect_n(log, "PINSYNC bloqueado (zona: espera a todos los vivos): tipo 2f3efad3", 5); /* entradas y salidas del host con el compañero vivo */
         expect_n(log, "ZONA totales (zonas): 1 zonas, 6 disparadas para los dos, 4 esperas, 5 avisos del cliente, 3 naturales sin compañero", 1);
-        expect_n(log, ": ENTRÓ EL PRIMERO en las dos máquinas (el host entró; host adentro, cliente afuera)", 1);
-        expect_n(log, "PINSYNC bloqueado (zona: el mod la dispara en las dos máquinas): tipo 2f3efad3", 2);
+        expect_n(log, ": ENTRÓ EL PRIMERO en las dos máquinas, natural del host (el host entró; cliente afuera)", 2); /* la zona y el volumen */
+        expect_n(log, "PINSYNC bloqueado (zona: el mod la dispara en las dos máquinas): tipo 2f3efad3", 1); /* la salida del host con el cliente adentro */
         expect_n(log, "sigue adentro mientras quede alguien (el host salió; host afuera, cliente adentro)", 1);
         expect_n(log, ": SALIERON en las dos máquinas (el cliente salió; host afuera, cliente afuera)", 2);
         expect_n(log, ": ENTRÓ EL PRIMERO en las dos máquinas (el cliente entró; host afuera, cliente adentro)", 1);
