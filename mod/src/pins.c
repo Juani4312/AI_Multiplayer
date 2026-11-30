@@ -167,7 +167,20 @@ static int g_nshared;
 static const char k_default_shared[] = "44be5383:830c2104";
 static uint32_t g_shi_eid[SHARED_MAX], g_shi_pin[SHARED_MAX];
 static int g_nshared_id;
-static const char k_default_shared_ids[] = "09de34ae:052a6840,e10e7b26:5d29c014";
+/* + la radio (2026-11-30): AYZ\_Props_\Dynamic\Habitation\Boombox/IsOn (LogicGate, id 47dc65c3: solo eso en los 15 Boombox
+ * de 10 niveles del volcado) .on_allowed (2bff4de1: apaga sonido y luz) / .on_disallowed (e99b26f6: los prende). */
+static const char k_default_shared_ids[] = "09de34ae:052a6840,e10e7b26:5d29c014,47dc65c3:2bff4de1,47dc65c3:e99b26f6";
+/* AIMP_SYNC_PINS_SHARED_TYPES = "tipo:pin,..." (2026-11-30, aeropuerto con el amigo: el generador y la terminal que activó
+ * él no hacían efecto en el host; el avatar no puede hacer interacciones en primera persona). Como los compartidos, pero
+ * para cualquier entidad de ese tipo (el de la columna 4 del volcado; para un composite, el de su plantilla), menos los
+ * PROXY (vtable rva 0xF1271C: los 88 disparos de PROXY de la traza del aeropuerto, y solo ellos), que repiten el pin del
+ * composite al que apuntan y si no se dispararía dos veces. Por defecto: AYZ\Controls\Wall_Generator (a493a82b)
+ * .complete (80170d7d) y TerminalContent (ff945a1e, las opciones de las terminales: power_on, kill_power...)
+ * .selected (ec54919a). */
+#define VT_PROXY_RVA 0x00F1271Cu
+static uint32_t g_sht_type[SHARED_MAX], g_sht_pin[SHARED_MAX];
+static int g_nshared_type;
+static const char k_default_shared_types[] = "a493a82b:80170d7d,ff945a1e:ec54919a";
 static uint32_t g_map_eid[SHARED_MAX], g_map_pin[SHARED_MAX], g_map_eid2[SHARED_MAX], g_map_pin2[SHARED_MAX];
 static int g_nmap;
 static const char k_default_map[] = "c30b5218:de4f553f>e10e7b26:5d29c014,c30b5218:7c9ec1c7>e10e7b26:5d29c014";
@@ -603,6 +616,14 @@ static int shared_match(uint32_t pid, uint32_t eid, uint32_t pin)
     return 0;
 }
 
+static int type_shared_match(uint32_t type, uint32_t pin)
+{
+    for (int i = 0; i < g_nshared_type; i++)
+        if (g_sht_type[i] == type && g_sht_pin[i] == pin)
+            return 1;
+    return 0;
+}
+
 static int rule_match(uint32_t type, uint32_t pin)
 {
     for (int i = 0; i < g_nrules; i++)
@@ -692,7 +713,8 @@ static int note(uint32_t ent, void *ctx, const uint32_t *pinp, void *msg, double
         } else
             g_n_quiet++;
     }
-    if (g_sync && outer && !injected && !block && shared_match(pid, eid, pin)) {
+    if (g_sync && outer && !injected && !block &&
+        (shared_match(pid, eid, pin) || (type_shared_match(type, pin) && vt - (uint32_t)g_aimp_exe != VT_PROXY_RVA))) {
         if ((LONG)(GetTickCount() - (DWORD)g_sh_quiet_until) >= 0)
             send = 1; /* compartido: lo manda el que lo disparó, sea host o cliente */
         else
@@ -956,6 +978,12 @@ int pins_install_at(void *target, AimpNet *net)
             aimp_snprintf(s8, sizeof s8, "%s", k_default_shared_ids);
         g_nshared_id = parse_pairs(s8, g_shi_eid, g_shi_pin);
         log_printf("AIMP_SYNC_PINS_SHARED_IDS: %d pines compartidos por id de entidad [%s]", g_nshared_id, s8);
+        if (aimp_env_str(L"AIMP_SYNC_PINS_SHARED_TYPES", wl, 512))
+            aimp_utf8(s8, sizeof s8, wl);
+        else
+            aimp_snprintf(s8, sizeof s8, "%s", k_default_shared_types);
+        g_nshared_type = parse_pairs(s8, g_sht_type, g_sht_pin);
+        log_printf("AIMP_SYNC_PINS_SHARED_TYPES: %d pines compartidos por tipo de entidad, sin los PROXY [%s]", g_nshared_type, s8);
         if (aimp_env_str(L"AIMP_SYNC_PINS_SHARED_MAP", wl, 512))
             aimp_utf8(s8, sizeof s8, wl);
         else
@@ -1529,7 +1557,7 @@ void pins_remote_event(const AimpEvt *e)
         /* El host solo aplica los compartidos (los demás los decide él). */
         PinEvt pe;
         aimp_memcpy(&pe, e->data, sizeof pe);
-        if (!shared_match(pe.pid, pe.eid, pe.pin)) {
+        if (!shared_match(pe.pid, pe.eid, pe.pin) && !type_shared_match(pe.type, pe.pin)) {
             log_printf("PINSYNC: evento de pin %u ignorado (el host solo aplica los compartidos; pid %08x pin %08x)", e->seq, pe.pid,
                        pe.pin);
             return;

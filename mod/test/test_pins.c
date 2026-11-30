@@ -229,6 +229,9 @@ int main(void)
     /* mapeo a una hermana (como las cajas): el pin 0badf00d de la primera entidad sale como 0dd0beef del PlayerTriggerBox */
     static const uint32_t map_pin = 0x0badf00d;
     SetEnvironmentVariableW(L"AIMP_SYNC_PINS_SHARED_MAP", L"73da3779:0badf00d>fa26b87f:0dd0beef");
+    /* compartido por tipo (como el complete del generador): el tipo de la primera entidad con un pin que no usa el resto */
+    static const uint32_t sht_pin = 0x0feedbac;
+    SetEnvironmentVariableW(L"AIMP_SYNC_PINS_SHARED_TYPES", L"dd5a65d6:0feedbac");
     AimpNet net;
     memset(&net, 0, sizeof net);
     net.mode = 2;
@@ -473,14 +476,62 @@ int main(void)
         okmap = net.out[i].kind == AIMP_EVT_PIN && d[0] == pid2 && d[1] == shid_pin && d[3] == 0xfa26b87f;
     }
     CHECK(nmap == 1 && okmap, "sale como el pin de la hermana, con su pid (misma cadena de ancestros, otro id)");
+    printf("[compartidos por tipo, sin los PROXY]\n");
+    {
+        memset(net.out_left, 0, sizeof net.out_left);
+        c0 = g_calls;
+        g_fire(ent, NULL, ctx, &sht_pin, msg, 0.0, 0);
+        CHECK(g_calls == c0 + 1, "el compartido por tipo no se bloquea");
+        pins_frame(now.QuadPart, 16);
+        int nt = 0, okt = 0;
+        for (int i = 0; i < AIMP_EVT_QUEUE; i++) {
+            if (!net.out_left[i])
+                continue;
+            nt++;
+            uint32_t d[5];
+            memcpy(d, net.out[i].data, sizeof d);
+            okt = net.out[i].kind == AIMP_EVT_PIN && d[0] == pid1 && d[1] == sht_pin && d[2] == 0xdd5a65d6;
+        }
+        CHECK(nt == 1 && okt, "cliente: el compartido por tipo sale hacia el host con su pid y su tipo");
+        /* Un PROXY de la misión que apunta a una entidad de ese tipo repite el pin con el mismo tipo: no se manda. */
+        uint8_t *outer3 = obj(0x100), *ent3 = outer3 + 0x18, *h3 = obj(0x10);
+        putp(ent3, 0, img + 0x00F1271C);
+        put32(outer3, 0xC, 0x51dd67db);
+        put32(outer3, 0x10, 0xdd5a65d6);
+        putp(outer3, 8, hp);
+        putp(h3, 0xC, outer3);
+        void *ctx3 = obj(4);
+        putp(ctx3, 0, h3);
+        memset(net.out_left, 0, sizeof net.out_left);
+        c0 = g_calls;
+        g_fire(ent3, NULL, ctx3, &sht_pin, msg, 0.0, 0);
+        pins_frame(now.QuadPart, 16);
+        nt = 0;
+        for (int i = 0; i < AIMP_EVT_QUEUE; i++)
+            nt += net.out_left[i] != 0;
+        CHECK(g_calls == c0 + 1 && nt == 0, "el mismo pin desde un PROXY (vtable 0xF1271C) llega al original y no se manda");
+        /* El host aplica un compartido por tipo que le manda el cliente. */
+        pins_test_role(1);
+        uint32_t sht[5] = { pid1, sht_pin, 0xdd5a65d6, 0x73da3779, 0x40000000 };
+        memcpy(ev.data, sht, sizeof sht);
+        ev.seq = 31;
+        ev.level = 16;
+        pins_remote_event(&ev);
+        c0 = g_calls;
+        pins_frame(now.QuadPart, 16);
+        CHECK(g_calls == c0 + 1 && g_last_this == (uint32_t)(uintptr_t)ent && g_last_pin == sht_pin,
+              "host: aplica el compartido por tipo del cliente");
+        pins_test_role(2);
+    }
     pins_report_totals("compartidos");
     log = read_log();
     if (log) {
         expect_n(log, "AIMP_SYNC_PINS_SHARED_IDS: 1 pines compartidos por id de entidad", 1);
         expect_n(log, "1 compartidos no devueltos (eco)", 1);
         expect_n(log, "AIMP_SYNC_PINS_SHARED_MAP: 1 pines que se mandan como el de una hermana", 1);
+        expect_n(log, "AIMP_SYNC_PINS_SHARED_TYPES: 1 pines compartidos por tipo de entidad, sin los PROXY [dd5a65d6:0feedbac]", 1);
         expect_n(log, "el host solo aplica los compartidos; pid", 1);
-        expect_n(log, "PINSYNC al host: tipo dd5a65d6 id 73da3779", 1);
+        expect_n(log, "PINSYNC al host: tipo dd5a65d6 id 73da3779", 2); /* el compartido por pid y el compartido por tipo */
     }
     printf("[zonas, AIMP_SYNC_PINS_ZONES=2: todos los vivos (pasaron todos; sale cuando no queda nadie adentro)]\n");
     static const uint32_t on_exited = 0xb357f479;
