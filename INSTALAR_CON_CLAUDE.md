@@ -100,6 +100,14 @@ work/scripts/runtime_setup.sh revert                               # deshacer
 - Se niega a correr con el juego abierto. Necesita que el juego se haya abierto al menos una vez con Proton (para que exista el prefix).
 - Si el usuario tiene opciones de lanzamiento propias con `WINEDLLOVERRIDES`, que incluyan `winmm=n,b`.
 
+## Actualizar (si el mod ya estaba instalado)
+
+Las dos máquinas tienen que tener **la misma** DLL (`mod/dist/SHA256SUMS`). Con versiones distintas del protocolo, el mod descarta los paquetes del otro (`inválidos` en el log) y no se conectan.
+
+1. Con el juego cerrado: `git pull` en el repo.
+2. Repetir el paso de instalación con las mismas opciones de antes (Windows: `aimp_check.ps1 -Action install` con el mismo `-Proxy`, `-Preset` y `-Peer`; Linux: `runtime_setup.sh install` con el mismo `--preset`/`--peer`). Copia la DLL nueva y reescribe el `aimp.cfg`: se pierden las claves agregadas a mano, salvo que se vuelvan a pasar con `-Extra`/`--cfg`.
+3. Abrir el juego y `verify`.
+
 ## 4. Conexión (las dos plataformas)
 
 Con el mod cargado:
