@@ -99,6 +99,31 @@ static uint32_t held(uint32_t player, uint32_t *equip)
     return 0;
 }
 
+/* Medikit duplicado (2026-11-30, aeropuerto con el amigo): él tenía en la mano el medikit que acababa de fabricar, el
+ * host lo usó, el -1 le llegó por el inventario compartido (el slot quedó vacío), pero el de la mano lo pudo usar igual:
+ * un medikit, dos curaciones. Lo llama inv.c cuando un consumo del otro deja en 0 un ítem que se tiene en la mano (Health,
+ * Holdable). Si en la mano hay algo y no es un arma del inventario (las armas tienen su instancia en el slot +4; los
+ * consumibles no: medikit con +4 = 0, corrida 188), se guarda con FUN_007c3980. Puede guardar el detector de movimiento
+ * si era eso lo que tenía en la mano. 1 si guardó. */
+int weapons_put_away_consumable(uint32_t player, const char *what)
+{
+    uint32_t eq = 0, idx = 0, inst = 0;
+    uint8_t in = 0;
+    if (!g_holster || !player)
+        return 0;
+    if (held(player, &eq)) /* un arma del inventario: no es el consumible */
+        return 0;
+    if (!eq || !mem_u8(eq + EQ_INHAND, &in) || !in)
+        return 0;
+    if (mem_u32(eq + EQ_INDEX, &idx) && idx < 16)
+        mem_u32(eq + idx * 4, &inst);
+    log_printf("WEAPONS: el otro gastó el último %s y en la mano hay algo que no es un arma del inventario (equipo 0x%08x, índice %u, "
+               "instancia 0x%08x): se guarda (FUN_007c3980)",
+               what, eq, idx, inst);
+    g_holster((void *)eq);
+    return 1;
+}
+
 static void send(uint32_t kind, uint32_t guid)
 {
     WeaponEvt ev = { kind, guid };
@@ -209,12 +234,13 @@ void weapons_install(AimpNet *net)
 {
     g_net = net;
     g_on = aimp_env_int(L"AIMP_SYNC_WEAPONS", 0);
-    if (!g_on)
-        return;
+    /* La función de guardar se resuelve siempre: también la usa weapons_put_away_consumable (inventario compartido). */
     uint8_t p[sizeof HOLSTER_PROLOGUE];
     if (mem_read(g_aimp_exe + AIMP_RVA_HOLSTER, p, sizeof p) && aimp_code_cmp(p, HOLSTER_PROLOGUE, sizeof p) == 0)
         g_holster = (HolsterFn)(void *)(g_aimp_exe + AIMP_RVA_HOLSTER);
     else
-        log_printf("WEAPONS: el prólogo de FUN_007c3980 (guardar el arma) no coincide: no se puede bloquear");
+        log_printf("WEAPONS: el prólogo de FUN_007c3980 (guardar el arma) no coincide: no se puede guardar lo que hay en la mano");
+    if (!g_on)
+        return;
     log_printf("WEAPONS: armas de a una (AIMP_SYNC_WEAPONS)");
 }

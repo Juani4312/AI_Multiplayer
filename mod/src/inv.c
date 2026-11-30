@@ -12,6 +12,7 @@
 #include "inv.h"
 #include "game.h"
 #include "log.h"
+#include "weapons.h"
 
 #define ROOT_ITEMDB    0x40
 #define ROOT_INV       0x44
@@ -308,6 +309,12 @@ static void apply_one(uint32_t guid, int32_t delta)
     set_base(guid, after); /* lo aplicado no vuelve como cambio local */
     g_applied++;
     log_printf("INV: remoto: %s %+d: %d -> %d", nm, (int)delta, (int)before, (int)after);
+    /* Se terminó un consumible que se tiene en la mano (medikit, arrojables): que no se pueda usar el de la mano. */
+    char cat[16];
+    uint32_t cp = 0;
+    if (delta < 0 && before > 0 && after <= 0 && mem_u32(def + DEF_CATEGORY, &cp) && cp && mem_cstr(cp, cat, sizeof cat) &&
+        (aimp_memcmp(cat, "Health", 7) == 0 || aimp_memcmp(cat, "Holdable", 9) == 0))
+        weapons_put_away_consumable(g_player, nm);
 }
 
 void inv_remote_event(const AimpEvt *e)
