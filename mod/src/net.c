@@ -172,6 +172,11 @@ static void handle_packet(AimpNet *n, const AimpPkt *p, int len, uint32_t ip, ui
             n->bad++;
         return;
     }
+    if (p->type == AIMP_PKT_POSE) { /* pose del otro (pose.c): solo del par conocido */
+        if (n->have_peer && ip == n->peer_ip && port == n->peer_port && n->pose_rx)
+            n->pose_rx(n->pose_ctx, (const uint8_t *)p, len, now);
+        return;
+    }
     if (len < (int)sizeof *p) {
         n->bad++;
         return;

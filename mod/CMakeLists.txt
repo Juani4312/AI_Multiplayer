@@ -47,6 +47,7 @@ add_library(aimp_core OBJECT
   src/autopad.c
   src/net.c
   src/ghost.c
+  src/pose.c
   src/crash.c
   src/sync.c
   src/throw.c
@@ -115,7 +116,7 @@ target_compile_options(test_core PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter
 set_target_properties(test_core PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/test)
 
 # test_probe: la sonda (probe.c + log.c) contra una imagen de AI.exe simulada.
-add_executable(test_probe test/test_probe.c src/probe.c src/ui.c src/menu.c src/gfx.c src/loot.c src/memsrv.c src/death.c src/pause.c src/inv.c src/weapons.c src/session.c src/savesync.c src/gamesave.c src/diff.c src/anim.c src/trace.c src/pins.c src/autopad.c src/net.c src/ghost.c src/sync.c src/throw.c src/ctrl.c src/hook.c src/log.c src/mem.c src/fmt.c src/rt.c)
+add_executable(test_probe test/test_probe.c src/probe.c src/ui.c src/menu.c src/gfx.c src/loot.c src/memsrv.c src/death.c src/pause.c src/inv.c src/weapons.c src/session.c src/savesync.c src/gamesave.c src/diff.c src/anim.c src/trace.c src/pins.c src/autopad.c src/net.c src/ghost.c src/pose.c src/sync.c src/throw.c src/ctrl.c src/hook.c src/log.c src/mem.c src/fmt.c src/rt.c)
 target_include_directories(test_probe PRIVATE src)
 target_compile_options(test_probe PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter -mincoming-stack-boundary=2)
 set_target_properties(test_probe PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/test)
@@ -181,6 +182,13 @@ add_executable(test_own test/test_own.c src/ghost.c src/anim.c src/ctrl.c src/ho
 target_include_directories(test_own PRIVATE src)
 target_compile_options(test_own PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter -mincoming-stack-boundary=2)
 set_target_properties(test_own PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/test)
+
+# test_pose: pose del esqueleto del otro en el avatar (pose.c, incluido en el test) con esqueletos armados en memoria.
+add_executable(test_pose test/test_pose.c src/hook.c src/net.c src/log.c src/mem.c src/fmt.c src/rt.c)
+target_include_directories(test_pose PRIVATE src)
+target_link_libraries(test_pose PRIVATE ws2_32)
+target_compile_options(test_pose PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter -mincoming-stack-boundary=2)
+set_target_properties(test_pose PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/test)
 
 # test_walk: AIMP_GHOST_WALK (ghost.c, fase 4b) contra stubs con los prólogos y el `ret 0x14` reales de
 # FUN_0067e980 (MOVE_TOWARDS) y FUN_006797a0 (actualizar destino), más los del spawn y el teleport.

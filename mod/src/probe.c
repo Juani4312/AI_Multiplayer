@@ -14,6 +14,7 @@
 #include "trace.h"
 #include "net.h"
 #include "ghost.h"
+#include "pose.h"
 #include "sync.h"
 #include "throw.h"
 #include "memsrv.h"
@@ -628,6 +629,9 @@ void probe_after_run(uintptr_t mm_this, uint32_t ret, int64_t run_ticks, int64_t
     /* Fase 4 (experimental, apagada por defecto): el avatar del otro jugador escribe en
      * el juego; vive en ghost.c para que esta sonda siga siendo de solo lectura. */
     ghost_frame(now, &g_net, g_cur.level_cur);
+    /* Pose del esqueleto del otro en el avatar (pose.c): captura la propia, la manda y aplica la del otro. */
+    pose_frame(now, g_cur.level_cur, g_cur.pl && g_cur.pl_ok ? g_cur.pl : 0, ghost_avatar(), ghost_remote_downed());
+    ghost_set_pose_driving(pose_driving());
     /* Pruebas sin nadie al teclado (AIMP_AUTOPAD): mando virtual con guion. */
     {
         float pp[3] = { 0 }, py = 0;

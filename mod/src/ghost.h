@@ -16,6 +16,10 @@ uint32_t ghost_avatar(void);
 int ghost_enabled(void);
 /* El otro jugador está caído (death.c): el avatar queda en la pose de caído (AIMP_GHOST_DOWNED_ANIM). */
 void ghost_set_remote_downed(int on);
+/* 1 si el otro está caído (ghost_set_remote_downed). */
+int ghost_remote_downed(void);
+/* pose.c avisa si el avatar muestra la pose del otro: entonces ghost.c no le da órdenes de caminar, solo lo ubica. */
+void ghost_set_pose_driving(int on);
 
 /* Filtro de SwitchCommand de AIMP_GHOST_WALK (lo registra ghost_install en ctrl.c). 0 = bloquear. */
 int ghost_switch_filter(uint32_t ctrl, uint32_t cmd);

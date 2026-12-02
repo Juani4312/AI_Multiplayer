@@ -17,6 +17,7 @@
 #define AIMP_PKT_BYE 3
 #define AIMP_PKT_EVENT 4    /* evento discreto (fase 5): se manda 3 veces, el receptor descarta repetidos */
 #define AIMP_PKT_XFER 5     /* transferencia confiable de archivos (savesync.c): XferHdr de savesync.h */
+#define AIMP_PKT_POSE 6     /* pose del esqueleto de la jugadora (pose.c): PosePkt; las versiones sin pose.c lo descartan */
 #define AIMP_NET_MAXPKT 1500
 #define AIMP_FLAG_PLAYER 1u /* el emisor tiene jugador en el nivel */
 #define AIMP_EVT_USE 1      /* "usar" del jugador (RPC A 0x26, hallazgo 11): objetivo[8] | personaje[8] | flag[4] */
@@ -97,6 +98,9 @@ typedef struct {
     /* transferencias (savesync.c): receptor de los paquetes AIMP_PKT_XFER */
     void (*xfer_rx)(void *ctx, const uint8_t *p, int len, int64_t now);
     void *xfer_ctx;
+    /* pose del avatar (pose.c): receptor de los paquetes AIMP_PKT_POSE */
+    void (*pose_rx)(void *ctx, const uint8_t *p, int len, int64_t now);
+    void *pose_ctx;
 } AimpNet;
 
 /* Lee la config y abre el socket. Devuelve 0 si la red queda apagada. */

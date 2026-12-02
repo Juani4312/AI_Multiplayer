@@ -207,6 +207,7 @@ static AnimReq g_stand;
 static int g_stand_ok;
 /* el otro está caído (death.c): pose AIMP_GHOST_DOWNED_ANIM (cower_low_idle) aunque esté parado */
 static int g_remote_downed;
+static int g_pose_drive, g_pose_drive_was; /* pose.c: el avatar muestra la pose del otro (solo se lo ubica) */
 /* AIMP_GHOST_DOWNED_HIDE=1 (2026-11-17, DESIGN_DEATH "qué hace el caído", opción fantasma): el avatar del caído se
  * oculta con NPC_SetInvisible = FUN_0078b100 thiscall(personaje, bool), ret 4: pone Character+0x2D9 y oculta el modelo
  * (componente +0x3F0, FUN_00691b00) y el equipo (FUN_00782870). Visual: los sentidos de la IA no cambian. */
@@ -389,6 +390,10 @@ static uint32_t env_hash(const wchar_t *name, const char *def, char *txt, size_t
     }
     return anim_hash(txt);
 }
+
+void ghost_set_pose_driving(int on) { g_pose_drive = on; }
+
+int ghost_remote_downed(void) { return g_remote_downed; }
 
 void ghost_set_remote_downed(int on)
 {
@@ -1435,6 +1440,23 @@ static int walk_chr(const float *t, float tyaw, const char *src, const char *whe
                 teleport_to(s_p, pyaw);
             }
             g_pup_frames++;
+            if (g_pose_drive && !g_remote_downed) {
+                /* pose.c dibuja el cuerpo con la pose del otro (huesos): sin órdenes de caminar ni poses del mod; el
+                 * cuerpo físico va cada frame a la posición del otro */
+                if (!g_pose_drive_was)
+                    log_printf("GHOST: títere: el avatar muestra la pose del otro (pose.c); sin órdenes de caminar");
+                g_pose_drive_was = 1;
+                g_pose_on = 0;
+                g_idle_on = 0;
+                break;
+            }
+            if (g_pose_drive_was) {
+                log_printf("GHOST: títere: ya no llega la pose del otro; vuelven las órdenes de caminar");
+                g_pose_drive_was = 0;
+                g_last_restart = 0;
+                walk_start(ctrl, s_p, now, "títere: vuelve sin la pose del otro");
+                break;
+            }
             float lk = g_rm_speed > 0.3f ? 0.6f : 0.0f;
             g_target[3] = s_p[0] + g_rm_v[0] * lk;
             g_target[7] = s_p[1];
