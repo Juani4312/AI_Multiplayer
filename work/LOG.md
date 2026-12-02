@@ -300,3 +300,7 @@
 - 14:45 (2026-11-30) Corrida 203: el FIRE del checkpoint de arranque no guardó; defensa: reusar un clon del mod que ya esté en el nivel (test_own).
 - 14:55 (2026-11-30) Censo de "usar" en los volcados; Power_Generator_Control y Electric_Junction a los tipos compartidos (complete). Corrida 205: generador del hospital por el peer → cadena del guion. dist 9e683d91.
 - 15:00 (2026-11-30) Cierre de la sesión local: mode.sh play (partida del usuario restaurada, mod desinstalado, MildlyInsaneAI y NoHUD reactivados).
+- 01:10 (2026-12-02) Sesión local (pedido del usuario: "continuá trabajando local", mejorar el avatar: animaciones fluidas y avatar fijo; investigar mods públicos con crédito). Encontrados Gagen's Playable Alien (KaratiNOZ, GPL v2: pose del esqueleto en NPC) y alien-isolation-coop (phoenixd123, MIT: personajes copiados a los niveles).
+- 01:20 (2026-12-02) pose.c (hallazgo 22): hook de FUN_00692210, captura de la pose de la jugadora y escritura en el avatar, AIMP_PKT_POSE. Corrida 206: crash por k_names (62 de 63), reproducido con test_pose y arreglado; esqueletos sin nombres -> FUN_006b3100.
+- 01:45 (2026-12-02) Corridas 207-208: camina, corre y se agacha (RS) con la animación real; de frente y con el detector. Commit 1f3f733.
+- 01:55 (2026-12-02) Corridas 209-211: por red con aimp_peer --echo-pose (250/250 poses, reloj +107 ms); avatar hombre; escala de la cadera con promedio móvil. mod/dist 792228f8; mods/AI_Multiplayer al día.

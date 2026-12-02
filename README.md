@@ -61,6 +61,10 @@ Los dos jugadores **tienen que tener exactamente este hash**, los mismos datos d
 
 El mod (`mod/`, la DLL) no incluye código de terceros: es C propio, sin CRT. Lo de abajo se usa para desarrollar o para leer los datos del juego, y no se redistribuye nada del juego.
 
+**Ideas de otros mods (créditos):**
+- La pose del avatar (`mod/src/pose.c`, hallazgo 22: el avatar copia hueso por hueso la animación del otro jugador) usa la técnica de **[Gagen's Playable Alien](https://github.com/KaratiNOZ/AI-Playable-Alien)** de **KaratiNOZ** (GPL v2; [Nexus](https://www.nexusmods.com/alienisolation/mods/181)): enganchar la actualización del mundo de la animación y reescribir la pose de modelo por nombre de hueso. Se reimplementó en C con las direcciones verificadas en nuestro Ghidra; no se copió su código.
+- Para el modelo fijo del avatar se estudió **[alien-isolation-coop](https://github.com/phoenixd123/alien-isolation-coop)** de **phoenixd123** (MIT), que a su vez usa partes de **[AI-MP](https://github.com/Dropper7856/AIMP)** de **Dropper7856**: copiar personajes de la historia a los archivos de los niveles. Todavía no se usa (`work/NOTES.md`, 2026-12-02).
+
 | Qué | Para qué | Cómo se obtiene | Licencia |
 |-----|----------|-----------------|----------|
 | [CathodeLib](https://github.com/OpenCAGE/CathodeLib) (OpenCAGE, Matt Filer) | leer los formatos de CATHODE: scripts de los niveles (`COMMANDS.PAK`), personajes, UI, BML. La usa `work/tools/cathode-dump` | submódulo `work/tools/third_party/CathodeLib` (`git submodule update --init --recursive`) | MIT; sus dependencias (AlienBML, DotRecast, NanoRT…) en su `THIRD-PARTY-NOTICES.md` |
@@ -74,7 +78,7 @@ Las herramientas sirven para orientarse y ponerle nombre a lo que ve el mod; los
 
 ## Limitaciones conocidas
 
-- No hay modelo de Amanda en tercera persona: el avatar es una copia de un civil del nivel (o, si no se puede, un NPC del nivel, que el mod suelta si un script lo necesita). En niveles sin humanos cargados no hay avatar. No camina agachado (se desliza en la pose) y a veces los pies no siguen el ritmo del desplazamiento.
+- No hay modelo de Amanda en tercera persona: el avatar es una copia de un civil del nivel (o, si no se puede, un NPC del nivel, que el mod suelta si un script lo necesita), así que su aspecto cambia de nivel a nivel. En niveles sin humanos cargados no hay avatar. Desde el 2026-12-02 se mueve con la animación exacta del otro (camina, corre, se agacha, gira y mira como él: `pose.c`); si el otro tiene una versión anterior del mod, vuelve la caminata vieja, que se desliza.
 - Arrojables: la réplica vuela igual; cuando el original se asienta, la réplica se borra y aparece quieta en ese punto (un "salto" corto).
 - La IA de los NPCs y el Alien corren por separado en cada máquina: el Alien persigue a cada jugador en su propia máquina.
 - Las armas de fuego no se ven del otro lado (el disparo ni el lanzallamas). De las interacciones del mundo, se sincronizan los botones del transit, los disparadores de zona, el robot barredor, el desbloqueo de las puertas, los generadores, las opciones de las terminales y las radios; otras interacciones en primera persona todavía hay que hacerlas en las dos máquinas.
@@ -95,7 +99,7 @@ Detalle y lo que haría falta para resolverlas: `work/CONTINGENCIAS.md`.
 
 ## Tests
 
-`mod/test/run_tests.sh` corre con Wine, sin el juego: `test_core`, `test_probe`, `test_net`, `test_savesync`, `test_ghost`, `test_walk`, `test_sync`, `test_throw`, `test_ctrl`, `test_pins`, `test_autopad`, `test_host` y `test_host_xinput`. Los de las partes que tocan el juego usan stubs de código máquina con los prólogos y el `ret N` reales, para validar las convenciones de llamada.
+`mod/test/run_tests.sh` corre con Wine, sin el juego: `test_core`, `test_probe`, `test_net`, `test_savesync`, `test_ghost`, `test_walk`, `test_own`, `test_pose`, `test_sync`, `test_throw`, `test_ctrl`, `test_pins`, `test_autopad`, `test_host` y `test_host_xinput`. Los de las partes que tocan el juego usan stubs de código máquina con los prólogos y el `ret N` reales, para validar las convenciones de llamada.
 
 ## Pruebas en una máquina
 
@@ -109,7 +113,8 @@ Las corridas se pueden hacer sin nadie al teclado y sin otra máquina (Linux, Pr
 
 ## Estado actual y siguiente paso
 
-- **Último (2026-11-30, tarde):** pausa compartida verificada en el juego; **avatar propio** (copia de un civil del nivel que ningún guion maneja; aparece cuando llega el compañero y se oculta si se va) probado con el peer en el aeropuerto, `safezone` y el Torrens, y activado por defecto; sin falsas alarmas de "partidas distintas". `mod/dist` al día (protocolo v3; el amigo tiene que actualizar).
+- **Último (2026-12-02):** **el avatar copia la pose del esqueleto del otro jugador** (`pose.c`, técnica de Gagen's Playable Alien): camina, corre y se agacha con la animación real de Amanda, sin deslizarse, verificado con el peer (espejo y por red). `mod/dist` al día (protocolo v3; el amigo tiene que actualizar para verlo).
+- **Antes (2026-11-30, tarde):** pausa compartida verificada en el juego; **avatar propio** (copia de un civil del nivel que ningún guion maneja; aparece cuando llega el compañero y se oculta si se va) probado con el peer en el aeropuerto, `safezone` y el Torrens, y activado por defecto; sin falsas alarmas de "partidas distintas". `mod/dist` al día (protocolo v3; el amigo tiene que actualizar).
 - **Antes (2026-11-29/30):** primera partida de verdad con el amigo, del Torrens al aeropuerto, y los arreglos que salieron de ahí (la historia manda sobre el avatar, zonas por el primero que llega, fps en Sevastopol, generador/terminal/radio compartidos, medikit, pausa).
-- **Siguiente:** otra partida de a dos desde `saves/airport-coop.tar.gz` para ver el avatar propio en las dos máquinas, y el medikit en la mano (lo tiene que probar una persona).
+- **Siguiente:** otra partida de a dos desde `saves/airport-coop.tar.gz` para ver el avatar (propio y con la pose) en las dos máquinas, y el medikit en la mano (lo tiene que probar una persona). Decidir si se copia un personaje fijo a los niveles para que el avatar sea siempre el mismo.
 - Detalle y pendientes: `work/PROGRESS.md`. Historial de sesiones: `work/HISTORIAL.md`.

@@ -84,6 +84,8 @@ typedef struct {
     int16_t par[MAXB];
     int16_t named[NAMED];
     float rest_hips; /* altura de la cadera en la pose de referencia (m) */
+    float max_hips;  /* jugadora: la mayor altura de la cadera vista animada (parada); avatar: promedio móvil de la de su
+                      * propia animación (la de base es siempre la de parado). Los escriben los threads de trabajo. */
 } Skel;
 
 typedef struct {
@@ -145,6 +147,7 @@ static Skel g_skl, g_ska; /* esqueleto de la jugadora (g_lk_cap) y del avatar (g
 static volatile LONG g_n_cap, g_n_apply, g_n_skip;
 static uint32_t g_skl_seen, g_ska_seen; /* thread principal: último esqueleto leído de cada uno */
 static X g_scr_m[MAXB], g_scr_l[MAXB]; /* g_lk_apply */
+static volatile float g_scale_seen;
 
 /* thread principal */
 static Frame g_fr[NFR];
@@ -427,7 +430,11 @@ static void capture(uint32_t anim)
             f.has_hips = 1;
         }
     }
-    f.rest_hips = g_skl.rest_hips;
+    if (f.has_hips && f.hips[1] > g_skl.max_hips && f.hips[1] < 3.0f)
+        g_skl.max_hips = f.hips[1];
+    /* altura de la cadera parada: la de la pose de referencia, o si el esqueleto no la trae (los del juego), la mayor
+     * que se vio animada (parada es la más alta) */
+    f.rest_hips = g_skl.rest_hips > 0.1f ? g_skl.rest_hips : g_skl.max_hips;
     lock(&g_lk_snap);
     g_snap = f;
     InterlockedIncrement(&g_snap_seq);
@@ -494,9 +501,19 @@ static void apply(uint32_t anim)
             tq[i] = t.q[k];
         }
     }
-    float scale = 1.0f;
-    if (g_ska.rest_hips > 0.1f && t.rest_hips > 0.1f)
-        scale = g_ska.rest_hips / t.rest_hips;
+    if (g_ska.hips >= 0 && g_ska.hips < n && M[g_ska.hips].t[1] > 0.3f && M[g_ska.hips].t[1] < 3.0f) {
+        /* su propia animación (parado), antes de pisarla: promedio móvil. Corrida 210: el máximo de un hombre daba
+         * 1,33 m (un valor de cuando apareció); el promedio no se queda con un pico. */
+        float h = M[g_ska.hips].t[1];
+        g_ska.max_hips = g_ska.max_hips > 0.3f ? g_ska.max_hips + (h - g_ska.max_hips) * 0.02f : h;
+    }
+    float own = g_ska.rest_hips > 0.1f ? g_ska.rest_hips : g_ska.max_hips, scale = 1.0f;
+    if (own > 0.3f && t.rest_hips > 0.3f) {
+        scale = own / t.rest_hips;
+        if (scale < 0.85f || scale > 1.15f) /* algo raro (avatar acostado, jugadora en una animación): sin escala */
+            scale = 1.0f;
+    }
+    g_scale_seen = scale;
     for (int i = 0; i < n; i++) {
         int p = g_ska.par[i];
         X m = L[i];
@@ -849,9 +866,11 @@ void pose_frame(int64_t now, uint32_t level, uint32_t player, uint32_t avatar, i
     }
     if (ms - g_last_stat_ms >= 10000u) {
         if (g_last_stat_ms && (g_n_cap || g_n_apply || g_recv_n || g_sent_n))
-            log_printf("POSE: en 10 s: %ld capturas, %u mandadas, %u recibidas, %ld aplicadas, %ld salteadas; reloj del otro %+d ms",
+            log_printf("POSE: en 10 s: %ld capturas, %u mandadas, %u recibidas, %ld aplicadas, %ld salteadas; reloj del otro %+d ms; "
+                       "cadera parada: jugadora %.2f m, avatar %.2f m (escala %.2f)",
                        (long)InterlockedExchange(&g_n_cap, 0), g_sent_n, g_recv_n, (long)InterlockedExchange(&g_n_apply, 0),
-                       (long)InterlockedExchange(&g_n_skip, 0), (int)g_off);
+                       (long)InterlockedExchange(&g_n_skip, 0), (int)g_off, (double)g_skl.max_hips, (double)g_ska.max_hips,
+                       (double)g_scale_seen);
         g_sent_n = g_recv_n = 0;
         g_last_stat_ms = ms;
     }

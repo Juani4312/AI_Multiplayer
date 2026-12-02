@@ -6,6 +6,13 @@ Lo que se hizo en cada sesión, del más nuevo al más viejo. Antes estaba al fi
 - Evidencia de cada corrida: `work/NOTES.md`.
 - Log cronológico corto: `work/LOG.md`.
 
+**2026-12-02, noche (sesión local, corridas 206–211):**
+- **El avatar copia la pose del esqueleto del otro** (pedido del usuario: "animaciones fluidas, un avatar fijo en vez de ir cambiando y rompiéndose; si hace falta, un mod público, dando crédito"). Técnica de **Gagen's Playable Alien** (KaratiNOZ, GPL v2), reimplementada en `pose.c` con las direcciones verificadas en nuestro Ghidra (hallazgo 22): en cada frame se captura la pose de la jugadora (61 huesos por nombre), viaja por red (30 por segundo) y se escribe sobre el avatar antes de que el juego lo dibuje. El avatar camina, corre, se agacha, gira y levanta el detector exactamente como el otro, sin deslizarse; antes los civiles ni siquiera tenían animación de agachado.
+- Verificado con el peer en una máquina: espejo (la pose propia 2,5 m adelante, también de frente) y por red (`aimp_peer.py --echo-pose`), con avatares mujer y hombre; 75 fps, sin excepciones. Test nuevo `test_pose`.
+- **Avatar fijo:** investigado. Ningún modelo está en todos los niveles; para un personaje fijo hay que copiarlo a los archivos de cada nivel, como hace `skinprep` de **alien-isolation-coop** (phoenixd123, MIT). Queda a decisión del usuario (toca la instalación del juego).
+- `mod/dist`: `winmm.dll` `792228f8…`, `xinput1_3.dll` `612a5270…` (protocolo v3; el amigo tiene que actualizar para ver la pose).
+- **Siguiente:** probar la pose de a dos; decidir el avatar fijo.
+
 **2026-11-30, tarde (sesión local, corridas 192–198):**
 - **Pausa compartida verificada en el juego:** la pausa del compañero congela el juego 10 s con el aviso "Your partner paused the game"; el START propio le llega al otro (cada 2 s) y la salida también. Limitación: mientras el compañero está en pausa no se puede abrir el menú propio (con cualquier bit de pausa el juego no atiende START).
 - **Avatar propio** (pedido del usuario: "un modelo fijo que no se pise con otros NPC"): el mod crea un personaje nuevo copiando el pedido de spawn de un civil cargado (mujer si hay) en vez de tomar uno del nivel. Aparece cuando el compañero llega al nivel, camina y corre como títere, se oculta y queda quieto si el compañero se va, y se recrea al recargar (el juego libera su lugar). Ningún guion lo maneja. Probado con el peer en el aeropuerto (civil), en `safezone` (Dave; el "usar" remoto lo hace él) y en el Torrens (copia de Taylor). Queda por defecto (`AIMP_GHOST_OWN=1`); si no se puede, toma un NPC del nivel como antes. En niveles sin humanos cargados (el hospital del save `alien`) sigue sin haber avatar.

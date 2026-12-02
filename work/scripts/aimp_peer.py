@@ -16,6 +16,8 @@ AIMP_EVT_PIN de la fase 6, con el juego de host) y los reproduce a otro juego (d
 segundos desde que aparece el jugador. Para probar AIMP_SYNC_PINS en una sola máquina.
 --offset dx,dy,dz: corrimiento de las posiciones repetidas (para que el avatar no termine
 encima del jugador).
+--echo-pose dx,dz[:ms]: devuelve al juego las poses del esqueleto que manda (AIMP_PKT_POSE, pose.c) con el
+mundo corrido (dx, dz) y ms de demora (80 por defecto): el avatar muestra la pose propia por el camino de red.
 --throw "T:plantilla:dx,dy,dz:vx,vy,vz[:time_left]" (repetible): T segundos después del primer estado
 con jugador, manda un AIMP_EVT_THROW (protocolo v2) que sale de la posición del jugador del juego más
 (dx, dy, dz), con esa velocidad. Ej.: --throw "5:Thrown\\flare:0,1.4,1:0,3,8:118.8". Para probar los
@@ -337,6 +339,7 @@ def main():
     ap.add_argument("--seconds", type=float, default=0)
     ap.add_argument("--replay", type=float, default=0, help="segundos de retraso para repetir el recorrido del juego")
     ap.add_argument("--offset", default="0,0,0", help="corrimiento dx,dy,dz de las posiciones repetidas")
+    ap.add_argument("--echo-pose", help="dx,dz[:ms]: devuelve las poses del juego (AIMP_PKT_POSE) corridas, con demora")
     ap.add_argument("--throw", action="append", default=[], help="T:plantilla:dx,dy,dz:vx,vy,vz[:time_left]")
     ap.add_argument("--event", action="append", default=[],
                     help="T:tipo:hex -> evento crudo (AIMP_EVT_<tipo>, datos en hex) T segundos después del jugador; "
@@ -411,9 +414,22 @@ def main():
                 t, h = line.split()
                 plays.append([float(t) + a.play_offset, bytes.fromhex(h), False])
         print(f"{len(plays)} eventos para reproducir")
+    echo_q = collections.deque()
+    echo_n = 0
+    echo_dx = echo_dz = 0.0
+    echo_ms = 80.0
+    if a.echo_pose:
+        off, _, ms = a.echo_pose.partition(":")
+        echo_dx, echo_dz = (float(v) for v in off.split(","))
+        echo_ms = float(ms) if ms else 80.0
     try:
         while not a.seconds or time.monotonic() - t0 < a.seconds:
             now = time.monotonic()
+            while echo_q and echo_q[0][0] <= now and peer:
+                s.sendto(echo_q.popleft()[1], peer)
+                echo_n += 1
+                if echo_n in (1, 100) or echo_n % 1000 == 0:
+                    print(f"[{now - t0:6.1f}s] {echo_n} poses devueltas")
             while True:
                 try:
                     data, addr = s.recvfrom(2048)
@@ -426,6 +442,12 @@ def main():
                         for x in (xfer, xrev):
                             if x:
                                 x.on_packet(data, now)
+                    continue
+                if a.echo_pose and len(data) >= 32 and data[5] == 6 and struct.unpack_from("<I", data)[0] == MAGIC:
+                    b = bytearray(data)  # PosePkt: cabecera de 20 bytes y después wt[3] (mod/src/pose.c)
+                    wx, wy, wz = struct.unpack_from("<3f", b, 20)
+                    struct.pack_into("<3f", b, 20, wx + echo_dx, wy, wz + echo_dz)
+                    echo_q.append((now + echo_ms / 1000.0, bytes(b)))
                     continue
                 if len(data) < SIZE:
                     continue
