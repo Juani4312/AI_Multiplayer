@@ -51,6 +51,7 @@
 #include "hook.h"
 #include "log.h"
 #include "pins.h"
+#include "skin.h"
 
 #define MAX_REQS 32 /* anillo de pedidos capturados */
 #define LOG_REQS 24 /* pedidos con volcado completo por sesión */
@@ -105,7 +106,10 @@ static int g_from_type;
  * visible al volver; al salir al menú el juego libera todas las claves (FUN_007d0860 por personaje: mapa en 0) y al
  * volver se recrea con la misma clave. Por defecto desde entonces; 0 = un NPC del nivel (lo de antes). */
 enum { OWN_IDLE, OWN_WAIT, OWN_ACTIVE, OWN_FAILED };
-static int g_own, g_own_reserve = 8, g_own_state, g_own_made, g_own_away, g_own_logged;
+static int g_own, g_own_reserve = 8, g_own_state, g_own_made, g_own_away, g_own_logged, g_own_only = 1, g_own_fail_logged;
+static float g_own_pos[3], g_own_yaw; /* dónde pedir el avatar propio (el compañero) */
+static int g_own_tries, g_skin_bad, g_own_was_skin;
+static int64_t g_own_retry_at;
 static uint32_t g_own_player, g_own_chr;
 static int64_t g_own_deadline;
 /* AIMP_GHOST_NPC_TYPE: tipos de NPC que sirven de avatar, en orden de preferencia (2026-11-30: "6,3"; en el Torrens los
@@ -656,6 +660,9 @@ int ghost_install(void)
     g_invincible = aimp_env_int(L"AIMP_GHOST_INVINCIBLE", 1);
     g_own = g_mode == 3 ? aimp_env_int(L"AIMP_GHOST_OWN", 1) : 0; /* 1 por defecto desde la corrida 194 */
     g_own_reserve = aimp_env_int(L"AIMP_GHOST_OWN_RESERVE", 8);
+    /* pedido del usuario (2026-12-02): "hay niveles en los que todos los NPC son importantes": si el avatar propio no
+     * se puede crear, no se toma un NPC del nivel (AIMP_GHOST_OWN_ONLY=0 vuelve a lo de antes) */
+    g_own_only = aimp_env_int(L"AIMP_GHOST_OWN_ONLY", 1);
     if (g_own) {
         if (!g_set_invisible) {
             uint8_t pr[sizeof NPC_SET_INVISIBLE_PROLOGUE];
@@ -2106,6 +2113,39 @@ static int own_clone(const Chars *c, int64_t now, int dry)
                 again = 1;
             }
     }
+    /* AIMP_SKIN (skin.c): el personaje fijo, si el nivel lo tiene (propio o armado por la herramienta) */
+    g_own_was_skin = 0;
+    if (skin_enabled() && !g_skin_bad) {
+        uint8_t id[8];
+        uint32_t id0 = 0x80000000u | ((key * 0x9E3779B9u) ^ 0x41494D50u ^ (uint32_t)g_own_made), id1 = 0x504D4941u + (uint32_t)g_own_made;
+        const char *why = "";
+        aimp_memcpy(id, &id0, 4);
+        aimp_memcpy(id + 4, &id1, 4);
+        if (skin_request(g_clone, key, id, g_own_pos, g_own_yaw, &why)) {
+            if (dry)
+                return 2; /* como una mujer: no hace falta hacer aparecer a la obrera */
+            char ids[17];
+            id_str(ids, id);
+            g_nbefore = 0;
+            for (uint32_t i = 0; i < c->npl; i++)
+                g_before[g_nbefore++] = c->pl[i];
+            for (uint32_t i = 0; i < c->nnpc; i++)
+                g_before[g_nbefore++] = c->npc[i];
+            g_own_made++;
+            log_printf("GHOST: avatar propio: se pide a %s en %s (%s) con la clave %u (mapa: %u de %u [%s]), id %s, en (%.2f, %.2f, %.2f)",
+                       skin_name(), skin_level(), why, key, cnt, CM_BLOCK_MAX, ks, ids, (double)g_own_pos[0], (double)g_own_pos[1],
+                       (double)g_own_pos[2]);
+            g_auth_orig((void *)g_this, NULL, g_clone, 0);
+            g_own_deadline = now + 5 * g_freq;
+            g_own_was_skin = 1;
+            return 1;
+        }
+        if (!dry && !g_own_fail_logged) {
+            log_printf("GHOST: avatar propio: %s no está en %s (%s); se copia un civil del nivel", skin_name(), skin_level()[0] ? skin_level() : "?",
+                       why);
+            g_own_fail_logged = 1;
+        }
+    }
     /* El pedido de un NPC vivo (esqueleto y salud: no el de un cadáver ni el de una cinemática) de los tipos de
      * AIMP_GHOST_NPC_TYPE: mujer si hay, y si no el primer tipo de la lista. */
     int best = -1, best_rank = 0, best_fem = 0;
@@ -2175,6 +2215,19 @@ static int own_clone(const Chars *c, int64_t now, int dry)
     return 1;
 }
 
+/* El avatar propio no se pudo crear o se perdió. Con AIMP_GHOST_OWN_ONLY (por defecto) no se toma un NPC del nivel:
+ * se reintenta en 10 s (1 = lo maneja el avatar propio); sin, un NPC del nivel como antes (0). */
+static int own_failed(int64_t now)
+{
+    g_own_state = OWN_FAILED;
+    g_own_retry_at = now + 10 * g_freq;
+    if (g_own_only)
+        log_printf("GHOST: avatar propio: no se toma un NPC del nivel (AIMP_GHOST_OWN_ONLY); se reintenta en 10 s (%d de 3)", g_own_tries + 1);
+    else
+        log_printf("GHOST: avatar propio: se usa un NPC del nivel");
+    return g_own_only ? 1 : 0;
+}
+
 /* Modo 3 con AIMP_GHOST_OWN, sin avatar elegido. 1 = lo maneja el avatar propio (esperando al compañero o al clon, o
  * recién elegido); 0 = elegir un NPC del nivel como antes. */
 static int own_step(const Chars *c, const AimpNet *net, uint32_t level, int64_t now)
@@ -2184,6 +2237,9 @@ static int own_step(const Chars *c, const AimpNet *net, uint32_t level, int64_t 
         g_own_state = OWN_IDLE;
         g_own_chr = 0;
         g_own_logged = 0;
+        g_own_tries = 0;
+        g_skin_bad = 0;
+        g_own_fail_logged = 0;
     }
     switch (g_own_state) {
     case OWN_IDLE:
@@ -2197,6 +2253,8 @@ static int own_step(const Chars *c, const AimpNet *net, uint32_t level, int64_t 
         if (now - g_last_pick < g_freq || (g_fs_until && now < g_fs_until))
             return 1;
         g_last_pick = now;
+        aimp_memcpy(g_own_pos, net->remote.pos, sizeof g_own_pos);
+        g_own_yaw = net->remote.yaw;
         /* ¿ya hay un clon del mod en el nivel (id con "AIMP" en el segundo dword: de un save, si el juego lo guardara, o de
          * una elección anterior)? Se lo reusa en vez de crear otro, así no se acumulan. */
         for (uint32_t i = 0; i < c->nnpc; i++) {
@@ -2224,8 +2282,7 @@ static int own_step(const Chars *c, const AimpNet *net, uint32_t level, int64_t 
             g_own_state = OWN_WAIT;
             return 1;
         }
-        g_own_state = OWN_FAILED;
-        return 0;
+        return own_failed(now);
     case OWN_WAIT:
         for (uint32_t i = 0; i < c->nnpc; i++)
             if (c->npc[i] && !was_before(c->npc[i])) {
@@ -2240,10 +2297,15 @@ static int own_step(const Chars *c, const AimpNet *net, uint32_t level, int64_t 
                 return 1;
             }
         if (now > g_own_deadline) {
-            log_printf("GHOST: avatar propio: en 5 s no apareció (%u jugadores, %u NPCs, %u pendientes); se usa un NPC del nivel", c->npl,
-                       c->nnpc, c->npend);
-            g_own_state = OWN_FAILED;
-            return 0;
+            log_printf("GHOST: avatar propio: en 5 s no apareció%s (%u jugadores, %u NPCs, %u pendientes)",
+                       g_own_was_skin ? " el personaje fijo; la próxima vez se copia un civil" : "", c->npl, c->nnpc, c->npend);
+            if (g_own_was_skin) {
+                g_skin_bad = 1;
+                g_own_retry_at = now; /* reintento enseguida con un civil */
+                g_own_state = OWN_FAILED;
+                return 1;
+            }
+            return own_failed(now);
         }
         return 1;
     case OWN_ACTIVE: { /* el avatar propio se perdió: lo soltó un script o el juego lo sacó */
@@ -2252,14 +2314,18 @@ static int own_step(const Chars *c, const AimpNet *net, uint32_t level, int64_t 
             start_moving(g_own_chr, now);
             return 1;
         }
-        log_printf("GHOST: avatar propio 0x%08x perdido (%s); se usa un NPC del nivel", g_own_chr,
-                   g_own_chr && was_released(g_own_chr) ? "lo tomó un script" : "ya no está");
+        log_printf("GHOST: avatar propio 0x%08x perdido (%s)", g_own_chr, g_own_chr && was_released(g_own_chr) ? "lo tomó un script" : "ya no está");
         g_own_chr = 0;
-        g_own_state = OWN_FAILED;
-        return 0;
+        return own_failed(now);
     }
-    default:
-        return 0;
+    default: /* OWN_FAILED */
+        if (!g_own_only)
+            return 0;
+        if (g_own_tries < 3 && now >= g_own_retry_at) { /* sin tomar NPCs del nivel: se reintenta (como mucho 3 veces por nivel) */
+            g_own_tries++;
+            g_own_state = OWN_IDLE;
+        }
+        return 1;
     }
 }
 

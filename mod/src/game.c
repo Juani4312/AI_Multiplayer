@@ -4,6 +4,7 @@
 #include "crash.h"
 #include "ghost.h"
 #include "pose.h"
+#include "skin.h"
 #include "sync.h"
 #include "throw.h"
 #include "ctrl.h"
@@ -106,6 +107,7 @@ int game_init(void)
     anim_install(); /* antes de ghost_install: AIMP_GHOST_CROUCH=4 lo usa; AIMP_TRACE_ANIM=1 (traza) */
     ghost_install(); /* opcional: AIMP_TRACE_SPAWN=1 / AIMP_GHOST=1 (fase 4, experimental) */
     pose_install(probe_net()); /* con AIMP_GHOST: el avatar copia la pose del esqueleto del otro (AIMP_GHOST_POSE=0 lo apaga) */
+    skin_install(); /* AIMP_SKIN=SAMUELS: personaje fijo para el avatar, con los niveles armados en AIMP_SKIN_DIR */
     sync_install(probe_net()); /* opcional: AIMP_TRACE_USE=1 / AIMP_SYNC_USE=1 (fase 5, experimental) */
     pins_install(probe_net()); /* opcional: AIMP_TRACE_PINS=1 (traza) / AIMP_SYNC_PINS=1 (fase 6) */
     throw_install(probe_net()); /* opcional: AIMP_TRACE_THROW=1 / AIMP_SYNC_THROW=1 / AIMP_THROW_ECHO=ms (hallazgo 17) */

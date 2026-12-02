@@ -370,7 +370,7 @@ int main(void)
     CHECK(g_clones == clones0, "no se clonó otro (%u)", g_clones - clones0);
     CHECK(ghost_avatar() == (uint32_t)(uintptr_t)saved, "el avatar es el clon que ya estaba");
 
-    printf("[nivel nuevo sin lugar en el mapa: un NPC del nivel]\n");
+    printf("[nivel nuevo sin lugar en el mapa: no se toma un NPC del nivel (AIMP_GHOST_OWN_ONLY, pedido del usuario 2026-12-02)]\n");
     put32(g_cm, CM_NPLAYERS, 0);
     put32(g_cm, CM_NNPCS, 0);
     frames(1, 8);
@@ -385,7 +385,7 @@ int main(void)
     g_net.remote.level = 10;
     frames(120, 10);
     CHECK(g_clones == 1, "no se clonó (sin lugar)");
-    CHECK(ghost_avatar() == (uint32_t)(uintptr_t)man2, "el avatar es el civil del nivel");
+    CHECK(ghost_avatar() == 0 && man2, "sin avatar: el civil del nivel no se toca");
     CHECK(g_misaligned == 0, "posiciones alineadas a 16 (%u desalineadas)", g_misaligned);
     log_close();
 
@@ -404,7 +404,8 @@ int main(void)
     expect(log, "volvió el compañero", 1);
     expect(log, "GHOST: avatar propio: se reusa un clon del mod que ya estaba en el nivel: NPCs[1]", 1);
     expect(log, "GHOST: avatar propio: el mapa de personajes tiene 30 de 36 lugares ocupados", 1);
-    expect(log, "GHOST: NPC elegido para mover: NPCs[0]", 1);
+    expect(log, "GHOST: NPC elegido para mover", 0);
+    expect(log, "GHOST: avatar propio: no se toma un NPC del nivel (AIMP_GHOST_OWN_ONLY); se reintenta en 10 s (1 de 3)", 1);
     printf("%s (%d fallas)\n", g_fail ? "TEST_OWN CON FALLAS" : "TEST_OWN OK", g_fail);
     return g_fail ? 1 : 0;
 }

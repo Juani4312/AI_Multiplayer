@@ -340,6 +340,7 @@ def main():
     ap.add_argument("--replay", type=float, default=0, help="segundos de retraso para repetir el recorrido del juego")
     ap.add_argument("--offset", default="0,0,0", help="corrimiento dx,dy,dz de las posiciones repetidas")
     ap.add_argument("--echo-pose", help="dx,dz[:ms]: devuelve las poses del juego (AIMP_PKT_POSE) corridas, con demora")
+    ap.add_argument("--echo-face", action="store_true", help="con --echo-pose: la pose devuelta girada 180 grados (de frente)")
     ap.add_argument("--throw", action="append", default=[], help="T:plantilla:dx,dy,dz:vx,vy,vz[:time_left]")
     ap.add_argument("--event", action="append", default=[],
                     help="T:tipo:hex -> evento crudo (AIMP_EVT_<tipo>, datos en hex) T segundos después del jugador; "
@@ -447,6 +448,9 @@ def main():
                     b = bytearray(data)  # PosePkt: cabecera de 20 bytes y después wt[3] (mod/src/pose.c)
                     wx, wy, wz = struct.unpack_from("<3f", b, 20)
                     struct.pack_into("<3f", b, 20, wx + echo_dx, wy, wz + echo_dz)
+                    if a.echo_face:  # mundo del modelo (wq, int16 x32767 en el byte 32) girado 180 grados en y: (0,1,0,0) * q
+                        qx, qy, qz, qw = struct.unpack_from("<4h", b, 32)
+                        struct.pack_into("<4h", b, 32, qz, qw, -qx, -qy)
                     echo_q.append((now + echo_ms / 1000.0, bytes(b)))
                     continue
                 if len(data) < SIZE:
