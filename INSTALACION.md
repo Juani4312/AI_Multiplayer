@@ -182,6 +182,8 @@ Ubicaciones de `%LOCALAPPDATA%\AI_Multiplayer\`:
 
 En esa carpeta también quedan `aimp.log` (y `aimp.log.prev`, el de la vez anterior), `opciones.txt` (lo que elegís en el menú "Coop") y `save_backup/` (tus saves antes de que el mod los reemplace por los del host).
 
+**Personaje fijo:** con `AIMP_SKIN=SAMUELS` (ya en los presets) el otro jugador se ve como Samuels. En los niveles que no lo traen hace falta armarlos una vez con `work/tools/skinprep` (no toca la carpeta del juego; ~8 GB en `%LOCALAPPDATA%\AI_Multiplayer\skins`): ver "Personaje fijo del avatar" en `INSTALAR_CON_CLAUDE.md`. Sin eso, en esos niveles el avatar es un civil.
+
 ## 6. Red: conectar a los dos jugadores
 
 1. **Tailscale en las dos máquinas**, con la misma cuenta (o compartiendo la máquina del host con el otro). Cada una recibe una IP `100.x.y.z`; se ve con `tailscale ip -4` o en la app.

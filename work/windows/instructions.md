@@ -332,6 +332,14 @@ powershell -ExecutionPolicy Bypass -File work\windows\aimp_check.ps1 -Action ins
 **Cajas (2026-11-21):** el primero que abre una caja con botín ("Search") la sortea; para el otro tiene que quedar cerrada y sin "Search". Verificarlo con una caja que ninguno abrió. **Puertas (2026-11-21):** con la DLL nueva, una puerta que uno abre (palanca, tarjeta, hackeo) queda desbloqueada también para el otro y se le abre al acercarse. Verificarlo: uno abre una puerta de palanca; el otro va a esa puerta y tiene que pasar sin tocar nada. **Robot (2026-11-21):** con la DLL nueva, el robot barredor (`Use_ActivateSweeper`, HAB_ShoppingCentre) se sincroniza por pin en los dos sentidos (`AIMP_SYNC_PINS_SHARED`, viene activado con `AIMP_SYNC_PINS=1`): el que lo activa lo ve arrancar y el otro también. Verificarlo con las dos máquinas. Antes: para investigar el robot, **apretar F8 justo antes de activarlo** (deja una `MARCA` en el log) y otra vez cuando termine de moverse. Las dos máquinas tienen la traza de pines con tope alto.
 Qué probar: el paso 5 de la 8f (caen los dos, game over, "Load Current Save" en las dos) y volver a mirar el agachado. En el log de la laptop, buscar `SAVESYNC: checkpoint en memoria`, `DEATH: los dos jugadores están caídos` y `DEATH: carga nueva`.
 
+### 8h. Pose del avatar y Samuels fijo (2026-12-02, DLL `918978cc…`)
+
+DLL de `mod/dist` (las dos máquinas). Lo nuevo: el avatar copia la pose del esqueleto del otro (camina, corre, se agacha y gira como él) y, con `AIMP_SKIN=SAMUELS` (ya en los presets), es Samuels.
+1. Instalar con el preset de siempre (`aimp_check.ps1 -Action install -Preset join -Peer 100.126.161.126:47811`).
+2. Opcional, para Samuels en todos los niveles: armar los niveles con `work\tools\skinprep` como dice `INSTALAR_CON_CLAUDE.md` ("Personaje fijo del avatar"; necesita el SDK de .NET 10 y ~8 GB en `%LOCALAPPDATA%\AI_Multiplayer\skins`). Es la primera vez en Windows: anotá en el reporte el tiempo y si algún nivel falla.
+3. Con papito de host en el aeropuerto: caminar, correr, agacharse (C), girar; cada uno mira al avatar del otro. En el log: `POSE: el avatar ... muestra la pose del otro`, cada 10 s `POSE: en 10 s: ... recibidas N, ... aplicadas M` (N cerca de 250), y con skins `SKIN: HAB_AIRPORT armado con SAMUELS: 15 archivos coinciden` y `GHOST: avatar propio: se pide a SAMUELS`.
+4. Reportar en `work/windows/report.md`: capturas del avatar (de frente y caminando), las líneas `POSE`/`SKIN` y cualquier `EXCEPCIÓN`.
+
 ## Problemas conocidos
 
 - **No aparece `aimp.log`:** el proxy no cargó. Revisar KnownDLLs, que `winmm.dll` esté al lado de `AI.exe` (no en una subcarpeta) y que el juego haya llegado a arrancar.

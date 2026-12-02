@@ -2,7 +2,7 @@
 
 Cosas que se probaron y no salieron, o que se aceptaron así por ahora. Cada entrada dice qué pasa, por qué, la evidencia y qué haría falta para resolverlo. El detalle está en `work/NOTES.md` y en los hallazgos.
 
-_Última actualización: 2026-11-21 (avatar mujer)._
+_Última actualización: 2026-12-02 (pose del esqueleto y Samuels fijo)._
 
 ## Avatar del otro jugador
 
@@ -10,10 +10,11 @@ _Última actualización: 2026-11-21 (avatar mujer)._
 - **Qué pasa:** se puede crear una segunda `THE_PLAYER` sin que el juego se caiga y sin que se lleve la cámara (`AIMP_GHOST_CLONE_AUTH=1`, plaza de jugador inexistente en `pedido+0x48`), pero es **invisible**.
 - **Por qué:** los niveles solo traen modelos de Ripley en primera persona (`CHARACTERS\RIPLEY_FP`, `RIPLEY_NAKED_FP`, `SPACESUIT_RIPLEY_FP` en `MODELS_LEVEL.BIN`). No hay Amanda en tercera persona en ningún nivel ni en `MODELS_GLOBAL.BIN`, porque las cinemáticas son videos.
 - **Evidencia:** corridas 40–43 (NOTES, "Dos Amandas"); hallazgo 12.
-- **Decisión vigente:** el avatar es un NPC civil del nivel que hace de "títere" (`AIMP_GHOST_PUPPET=1`).
+- **Decisión vigente (2026-12-02):** el avatar es un personaje propio (no se le saca nada al nivel): **Samuels** con `AIMP_SKIN=SAMUELS` (niveles armados con `work/tools/skinprep`, servidos por la DLL sin tocar el juego; 18 de 19 niveles, falta TECH_COMMS) o, si no, una copia de un civil del nivel. Se mueve con la pose del esqueleto del otro (`pose.c`): la animación es la de Amanda, no la del civil.
 - **Para resolverlo:** hace falta un modelo de Amanda en tercera persona con el esqueleto de los humanos del juego. No se usan assets de terceros ni extraídos de otros juegos (regla de no redistribuir assets). Hacer uno propio es un proyecto aparte y no hay garantía de que encaje en el esqueleto ni en las animaciones.
 
 ### 2. El avatar es un civil, con las limitaciones del civil
+- **Actualización 2026-12-02:** resuelto con la pose del esqueleto (`pose.c`, hallazgo 22): camina agachado, corre y gira con la animación de Amanda, sin deslizarse. Lo de abajo vale solo si el otro tiene una DLL anterior (sin `AIMP_PKT_POSE`).
 - **Actualización 2026-11-17:** agachado resuelto con una pose (`AIMP_GHOST_CROUCH=4`, `idle_crouch`; hallazgo 20). El avatar no camina agachado (no hay ciclo de caminar agachado para los humanos): se desliza en la pose.
 - **Agacharse:** el civil no tiene animación de agachado.
   - Con `FUN_007cae20` el juego marca al personaje como agachado (`Character+0x2AF = 1` y postura efectiva `+0x3E3A = 1`). El usuario ve un leve movimiento de costado y nada más (corridas 65–67 y 69).

@@ -102,11 +102,30 @@ work/scripts/runtime_setup.sh revert                               # deshacer
 
 ## Actualizar (si el mod ya estaba instalado)
 
-Las dos máquinas tienen que tener **la misma** DLL (`mod/dist/SHA256SUMS`). Con versiones distintas del protocolo, el mod descarta los paquetes del otro (`inválidos` en el log) y no se conectan.
+Las dos máquinas tienen que tener **la misma** DLL (`mod/dist/SHA256SUMS`). Con versiones distintas del protocolo, el mod descarta los paquetes del otro (`inválidos` en el log) y no se conectan. Desde 2026-12-02 (`918978cc`) el avatar copia la animación del otro (pose del esqueleto): con una DLL anterior del otro lado se conectan igual, pero ese avatar vuelve a deslizarse.
 
 1. Con el juego cerrado: `git pull` en el repo.
 2. Repetir el paso de instalación con las mismas opciones de antes (Windows: `aimp_check.ps1 -Action install` con el mismo `-Proxy`, `-Preset` y `-Peer`; Linux: `runtime_setup.sh install` con el mismo `--preset`/`--peer`). Copia la DLL nueva y reescribe el `aimp.cfg`: se pierden las claves agregadas a mano, salvo que se vuelvan a pasar con `-Extra`/`--cfg`.
 3. Abrir el juego y `verify`.
+
+## Personaje fijo del avatar (Samuels, opcional pero recomendado)
+
+Los presets ya traen `AIMP_SKIN=SAMUELS`: el otro jugador se ve como Samuels en los niveles que lo traen (Torrens, Shopping Centre, Android Lab, Sci Hub) y, en el resto, como un civil del nivel. Para verlo como Samuels **en todos** los niveles, cada máquina arma una vez su propia versión de los niveles con `work/tools/skinprep` (se hace en cada PC porque se arma desde sus archivos instalados; no se comparten archivos del juego). **No escribe en la carpeta del juego:** deja los niveles en `%LOCALAPPDATA%\AI_Multiplayer\skins` (unos 0,6–0,9 GB por nivel, ~8 GB los 14 niveles; pedile confirmación al usuario por el espacio). La DLL los usa solo si coinciden con los archivos instalados (manifiesto); si después cambian (texturas, verificación de Steam), hay que volver a correrlo.
+
+Requisitos: el SDK de .NET 10 (pedí confirmación para instalarlo) y el submódulo CathodeLib (`git submodule update --init --recursive`). Con el juego cerrado:
+
+```powershell
+# Windows (PowerShell, raíz del repo). <juego> = la carpeta de Alien Isolation
+cd work\tools\skinprep; dotnet build -c Release -o bin\out; cd ..\..\..
+dotnet work\tools\skinprep\bin\out\skinprep.dll "<juego>" --out "$env:LOCALAPPDATA\AI_Multiplayer\skins" --skins SAMUELS --levels BSP_LV426_PT01,BSP_LV426_PT02,ENG_ALIEN_NEST,ENG_REACTORCORE,ENG_TOWPLATFORM,HAB_AIRPORT,HAB_CORPORATEPENT,SCI_HOSPITALLOWER,SCI_HOSPITALUPPER,SOLACE,TECH_HUB,TECH_MUTHRCORE,TECH_RND,TECH_RND_HZDLAB
+```
+```sh
+# Linux (Proton): la misma lista de niveles; la salida va al AppData del prefix
+(cd work/tools/skinprep && dotnet build -c Release -o bin/out)
+dotnet work/tools/skinprep/bin/out/skinprep.dll "<juego>" --out "<compatdata>/214490/pfx/drive_c/users/steamuser/AppData/Local/AI_Multiplayer/skins" --skins SAMUELS --levels ...
+```
+
+Cada nivel tiene que terminar en `NIVEL: 15 archivos en ...` (`done: ... 0 failed`). En el juego, el log dice `SKIN: <NIVEL> armado con SAMUELS: 15 archivos coinciden con los instalados` y `GHOST: avatar propio: se pide a SAMUELS`. Si dice `cambió desde que se armó el nivel`, volver a correr skinprep para ese nivel. Para deshacerlo, borrar la carpeta `skins`. TECH_COMMS no se puede armar (en ese nivel el avatar es un civil).
 
 ## 4. Conexión (las dos plataformas)
 
