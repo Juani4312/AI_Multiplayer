@@ -146,6 +146,110 @@ static int cache_path(const char *level, const char *rest, wchar_t *out)
     return GetFileAttributesW(out) != INVALID_FILE_ATTRIBUTES;
 }
 
+/* Manifiesto del nivel armado (skinprep: "SUB\ARCHIVO<tab>tamaño<tab>fecha Unix" de cada original). El nivel armado se usa
+ * solo si todos los originales siguen iguales (si no, se mezclarían archivos de dos versiones del nivel): se decide una
+ * vez por nivel, con la primera apertura. */
+static char g_chk_level[64];
+static int g_chk_ok;
+
+static const char *parse_u64(const char *q, uint64_t *v)
+{
+    *v = 0;
+    if (*q < '0' || *q > '9')
+        return NULL;
+    while (*q >= '0' && *q <= '9')
+        *v = *v * 10 + (uint64_t)(*q++ - '0');
+    return q;
+}
+
+static int validate(const wchar_t *p, const char *level, const char *rest)
+{
+    wchar_t man[MAX_PATH], orig[MAX_PATH], alt[MAX_PATH];
+    static char buf[16384];
+    if (!cache_path(level, "manifest.txt", man)) {
+        log_printf("SKIN: %s armado sin manifest.txt; se usa el original (volver a correr skinprep)", level);
+        return 0;
+    }
+    HANDLE h = g_cfw(man, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    DWORD got = 0;
+    if (h == INVALID_HANDLE_VALUE)
+        return 0;
+    int rd = ReadFile(h, buf, sizeof buf - 1, &got, NULL);
+    CloseHandle(h);
+    if (!rd || !got)
+        return 0;
+    buf[got] = 0;
+    size_t plen = aimp_wcslen(p), rlen = aimp_strlen(rest);
+    if (rlen > plen || plen - rlen + 64 >= MAX_PATH)
+        return 0;
+    plen -= rlen; /* p[0..plen) = "...\PRODUCTION\<nivel>\" */
+    int n = 0;
+    for (char *line = buf; *line;) {
+        char *end = line;
+        while (*end && *end != '\n')
+            end++;
+        char save = *end;
+        *end = 0;
+        if (end > line && end[-1] == '\r')
+            end[-1] = 0;
+        if (*line && *line != '#') {
+            char *tab = line;
+            while (*tab && *tab != '\t')
+                tab++;
+            uint64_t size = 0, mt = 0;
+            const char *q = *tab ? parse_u64(tab + 1, &size) : NULL;
+            if (q && *q == '\t')
+                q = parse_u64(q + 1, &mt);
+            if (!q) {
+                log_printf("SKIN: %s: línea del manifiesto ilegible: %s", level, line);
+                return 0;
+            }
+            *tab = 0;
+            size_t k = 0;
+            for (; k < plen; k++)
+                orig[k] = p[k];
+            for (const char *c = line; *c && k + 1 < MAX_PATH; c++)
+                orig[k++] = (wchar_t)*c;
+            orig[k] = 0;
+            WIN32_FILE_ATTRIBUTE_DATA fa;
+            if (!GetFileAttributesExW(orig, GetFileExInfoStandard, &fa) || !cache_path(level, line, alt)) {
+                log_printf("SKIN: %s: falta %s (original o armado); se usa el original", level, line);
+                return 0;
+            }
+            uint64_t osz = ((uint64_t)fa.nFileSizeHigh << 32) | fa.nFileSizeLow;
+            uint64_t ft = ((uint64_t)fa.ftLastWriteTime.dwHighDateTime << 32) | fa.ftLastWriteTime.dwLowDateTime;
+            int64_t omt = (int64_t)((ft - 116444736000000000ULL) / 10000000ULL), dmt = omt - (int64_t)mt;
+            if (osz != size || dmt > 2 || dmt < -2) {
+                log_printf("SKIN: %s: %s cambió desde que se armó el nivel (tamaño %llu, antes %llu; fecha %+lld s): se usa el original "
+                           "(volver a correr skinprep)",
+                           level, line, (unsigned long long)osz, (unsigned long long)size, (long long)dmt);
+                return 0;
+            }
+            n++;
+        }
+        *end = save;
+        line = *end ? end + 1 : end;
+    }
+    if (n)
+        log_printf("SKIN: %s armado con %s: %d archivos coinciden con los instalados", level, g_skin->name, n);
+    return n > 0;
+}
+
+static int level_ready(const wchar_t *p, const char *level, const char *rest)
+{
+    lock();
+    int same = aimp_memcmp(g_chk_level, level, aimp_strlen(level) + 1) == 0, ok = g_chk_ok;
+    unlock();
+    if (same)
+        return ok;
+    ok = validate(p, level, rest);
+    lock();
+    aimp_snprintf(g_chk_level, sizeof g_chk_level, "%s", level);
+    g_chk_ok = ok;
+    unlock();
+    return ok;
+}
+
 /* Mira la ruta: anota el nivel y, si hay versión armada y el nivel no trae al personaje, devuelve la ruta nueva. */
 static int map_path(const wchar_t *p, DWORD access, DWORD disp, wchar_t *alt)
 {
@@ -161,7 +265,8 @@ static int map_path(const wchar_t *p, DWORD access, DWORD disp, wchar_t *alt)
         if (changed)
             log_printf("SKIN: nivel %s (por la apertura de sus archivos)", level);
     }
-    if (!g_redirect || native(g_skin, level) || (access & GENERIC_WRITE) || disp != OPEN_EXISTING || !cache_path(level, rest, alt))
+    if (!g_redirect || native(g_skin, level) || (access & GENERIC_WRITE) || disp != OPEN_EXISTING || !cache_path(level, rest, alt) ||
+        !level_ready(p, level, rest))
         return 0;
     lock();
     int known = 0;
@@ -202,7 +307,8 @@ static int would_redirect(const char *path)
     if (!g_redirect || MultiByteToWideChar(CP_ACP, 0, path, -1, w, MAX_PATH) <= 0)
         return 0;
     /* la ruta del chequeo es relativa ("DATA\ENV\PRODUCTION\..."): split busca "\PRODUCTION\" */
-    return split(w, level, sizeof level, rest, sizeof rest, tail, sizeof tail) && !native(g_skin, level) && cache_path(level, rest, alt);
+    return split(w, level, sizeof level, rest, sizeof rest, tail, sizeof tail) && !native(g_skin, level) && cache_path(level, rest, alt) &&
+           level_ready(w, level, rest);
 }
 
 /* ¿La ruta que verifica el juego es de un archivo que ya se le dio armado? */
@@ -305,9 +411,14 @@ int skin_request(uint8_t *req, uint32_t key, const uint8_t *id8, const float *po
         *why = "no se sabe qué nivel está cargado";
         return 0;
     }
-    if (!native(g_skin, lv) && !(g_redirect && cache_path(lv, "WORLD\\COMMANDS.PAK", alt))) {
-        *why = "el nivel no lo trae y no hay versión armada";
-        return 0;
+    if (!native(g_skin, lv)) {
+        lock();
+        int ok = aimp_memcmp(g_chk_level, lv, aimp_strlen(lv) + 1) == 0 && g_chk_ok;
+        unlock();
+        if (!(g_redirect && ok && cache_path(lv, "WORLD\\COMMANDS.PAK", alt))) {
+            *why = "el nivel no lo trae y no hay versión armada que coincida con la instalada";
+            return 0;
+        }
     }
     aimp_memset(req, 0, 0x130);
     put32(req, 0x00, key);

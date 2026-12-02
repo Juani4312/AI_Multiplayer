@@ -3,12 +3,13 @@
 Herramientas de la comunidad de modding de Alien: Isolation, usadas **solo para leer** formatos del juego
 (scripts de niveles, UI, configuraciones). Sirven para orientarse y para ponerle nombre a lo que ve el mod;
 **nunca son fuente de offsets**: todo offset sigue saliendo de Ghidra/REA o del runtime.
-Nada de esto escribe sobre la instalación del juego.
+Nada de esto escribe sobre la instalación del juego (`skinprep` escribe solo en la carpeta que se le da con `--out`).
 
 | Herramienta | Qué es | Dónde | Licencia | Para qué la usamos |
 |---|---|---|---|---|
 | [CathodeLib](https://github.com/OpenCAGE/CathodeLib) (OpenCAGE, Matt Filer) | Librería C# que lee y escribe los formatos de CATHODE | submódulo `third_party/CathodeLib` (commit `69ef3a8`, 2026-10-24) | MIT | Base de `cathode-dump` |
 | `cathode-dump/` (nuestra) | Programa de consola sobre CathodeLib | este repo | — | Volcar scripts de niveles, UI y BML |
+| `skinprep/` (adaptada) | Arma, en otra carpeta, cada nivel con un personaje de la historia agregado (el personaje fijo del avatar, `mod/src/skin.c`) | este repo; origen: `tools/skinprep` de [alien-isolation-coop](https://github.com/phoenixd123/alien-isolation-coop) (phoenixd123), con código de AI-MP ("AI-MP — originally created by Dropper7856", <https://github.com/Dropper7856/AIMP>) | MIT (`skinprep/LICENSE-phoenixd123-MIT.txt`) + licencia no comercial con atribución de AI-MP (`third_party/AIMP-LICENSE.txt` en la raíz) | Leer los niveles instalados y escribir su versión con Samuels; **nunca escribe en la carpeta del juego** |
 | [JPEXS FFDec](https://github.com/jindrapetrik/jpexs-decompiler) 26.5.0 | Descompilador de Flash/Scaleform (`.GFX`) | `~/tools/ffdec-26.5.0` (lo instala `get-ffdec.sh`, que verifica el SHA-256) | GPL-3 | Leer el ActionScript de la UI (popups, HUD, menús) |
 
 Requisitos: `dotnet-sdk` (10) y Java 21 (FFDec). Clonar con submódulos: `git submodule update --init --recursive`.
@@ -72,3 +73,18 @@ copia también en `game/data/BEHAVIOR`). **Ojo:** el mod MildlyInsaneAI reemplaz
 - [OpenCAGE](https://github.com/MattFiler/OpenCAGE)/AssetEditor (interfaz gráfica, Windows): opcional para mirar
   a mano; usa la misma CathodeLib.
 - [OpenIsolation](https://github.com/OpenIsolation/OpenIsolation): SDK en etapa muy temprana, sin offsets ni build declarada.
+
+## skinprep (personaje fijo del avatar)
+
+```
+cd work/tools/skinprep && dotnet build -c Release -o bin/out
+dotnet work/tools/skinprep/bin/out/skinprep.dll "<juego>" --out "<carpeta>" --skins SAMUELS [--levels HAB_AIRPORT,SCI_HOSPITALLOWER]
+dotnet work/tools/skinprep/bin/out/skinprep.dll --composite <COMMANDS.PAK> DisplayModel:SAMUELS     # GUID del composite
+```
+
+Para cada nivel que no trae al personaje, copia su `DisplayModel` desde un nivel que sí (Samuels: SCI_HUB) con todo lo
+que necesita (modelos, materiales, texturas, shaders, colisión, animaciones del entorno), lo vuelve a leer y lo verifica, y
+deja en `<carpeta>/<NIVEL>/{WORLD,RENDERABLE}/` solo los archivos que cambian (~0,7–0,9 GB por nivel: casi todo se
+reescribe, no se agrega al final) y `manifest.txt` con el tamaño y la fecha de cada original. La DLL (`AIMP_SKIN=SAMUELS`,
+`AIMP_SKIN_DIR`, por defecto `%LOCALAPPDATA%\AI_Multiplayer\skins`) le sirve esos archivos al juego solo si el
+manifiesto coincide con lo instalado. Aeropuerto: 12 s. TECH_COMMS no se puede leer con CathodeLib (según phoenixd123).

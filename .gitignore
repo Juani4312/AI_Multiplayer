@@ -63,3 +63,5 @@ work/scripts/autoplay_continue.sh
 /.claude/
 # - rutas de esta PC para Claude (del primer commit)
 /work_dirs.txt
+work/tools/skinprep/bin/
+work/tools/skinprep/obj/
