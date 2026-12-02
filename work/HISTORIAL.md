@@ -6,12 +6,13 @@ Lo que se hizo en cada sesión, del más nuevo al más viejo. Antes estaba al fi
 - Evidencia de cada corrida: `work/NOTES.md`.
 - Log cronológico corto: `work/LOG.md`.
 
-**2026-12-02, noche (sesión local, corridas 206–211):**
+**2026-12-02, noche (sesión local, corridas 206–214):**
 - **El avatar copia la pose del esqueleto del otro** (pedido del usuario: "animaciones fluidas, un avatar fijo en vez de ir cambiando y rompiéndose; si hace falta, un mod público, dando crédito"). Técnica de **Gagen's Playable Alien** (KaratiNOZ, GPL v2), reimplementada en `pose.c` con las direcciones verificadas en nuestro Ghidra (hallazgo 22): en cada frame se captura la pose de la jugadora (61 huesos por nombre), viaja por red (30 por segundo) y se escribe sobre el avatar antes de que el juego lo dibuje. El avatar camina, corre, se agacha, gira y levanta el detector exactamente como el otro, sin deslizarse; antes los civiles ni siquiera tenían animación de agachado.
 - Verificado con el peer en una máquina: espejo (la pose propia 2,5 m adelante, también de frente) y por red (`aimp_peer.py --echo-pose`), con avatares mujer y hombre; 75 fps, sin excepciones. Test nuevo `test_pose`.
-- **Avatar fijo:** investigado. Ningún modelo está en todos los niveles; para un personaje fijo hay que copiarlo a los archivos de cada nivel, como hace `skinprep` de **alien-isolation-coop** (phoenixd123, MIT). Queda a decisión del usuario (toca la instalación del juego).
-- `mod/dist`: `winmm.dll` `792228f8…`, `xinput1_3.dll` `612a5270…` (protocolo v3; el amigo tiene que actualizar para ver la pose).
-- **Siguiente:** probar la pose de a dos; decidir el avatar fijo.
+- **Personaje fijo (Samuels), por la DLL y sin tocar el juego** (el usuario eligió Samuels y pidió que sea "aplicable por la DLL" y que no reemplace NPCs): `work/tools/skinprep` (adaptado de alien-isolation-coop de phoenixd123, MIT, con código de AI-MP de Dropper7856) arma en `AppData` la versión de cada nivel con Samuels agregado y un manifiesto; la DLL (`skin.c`, `AIMP_SKIN=SAMUELS`) le sirve esos archivos al juego si coinciden con lo instalado, saltea el chequeo de integridad del juego solo para ellos y pide a Samuels como avatar. **Samuels apareció en el aeropuerto** (que no lo trae), con texturas y con la pose del otro.
+- El avatar propio ya no toma un NPC del nivel si falla (`AIMP_GHOST_OWN_ONLY`).
+- `mod/dist`: `winmm.dll` `918978cc…`, `xinput1_3.dll` `1c46dc38…` (protocolo v3; el amigo tiene que actualizar para ver la pose).
+- **Siguiente:** probar la pose y Samuels de a dos (el amigo tiene que armar sus niveles con skinprep).
 
 **2026-11-30, tarde (sesión local, corridas 192–198):**
 - **Pausa compartida verificada en el juego:** la pausa del compañero congela el juego 10 s con el aviso "Your partner paused the game"; el START propio le llega al otro (cada 2 s) y la salida también. Limitación: mientras el compañero está en pausa no se puede abrir el menú propio (con cualquier bit de pausa el juego no atiende START).
